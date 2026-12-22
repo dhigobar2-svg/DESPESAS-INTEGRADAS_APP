@@ -106,6 +106,19 @@ export const SCHEMA = [
      blocked_until TIMESTAMPTZ,
      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
 
+  // Notificações com o app fechado: um registro por aparelho (Web Push).
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+     endpoint TEXT PRIMARY KEY,
+     p256dh TEXT NOT NULL,
+     auth TEXT NOT NULL,
+     usuario TEXT,
+     escopo TEXT NOT NULL DEFAULT 'todas',
+     dias INTEGER NOT NULL DEFAULT 3,
+     ultimo_envio TEXT)`,
+
+  // Chaves geradas pelo próprio servidor (VAPID). Fora dos backups de propósito.
+  `CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+
   // Índices das consultas que o app realmente faz.
   `CREATE INDEX IF NOT EXISTS idx_expenses_due_date      ON expenses (due_date)`,
   `CREATE INDEX IF NOT EXISTS idx_expenses_recurring     ON expenses (recurring_id)`,

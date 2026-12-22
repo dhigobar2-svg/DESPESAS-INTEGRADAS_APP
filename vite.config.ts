@@ -1,11 +1,10 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig, loadEnv} from 'vite';
+import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(({mode}) => {
-  const env = loadEnv(mode, '.', '');
+export default defineConfig(() => {
   return {
     plugins: [
       react(),
@@ -35,7 +34,33 @@ export default defineConfig(({mode}) => {
           categories: ['finance', 'productivity'],
           // Atalhos do ícone instalado (pressionar e segurar no Android):
           // caem em /?tela=… e o App.tsx abre direto a tela pedida.
+          // Android: o app aparece no menu "Compartilhar" da galeria e do app do
+          // banco. O POST é atendido pelo service worker (public/sw-extra.js),
+          // sem passar pela rede.
+          share_target: {
+            action: '/compartilhar',
+            method: 'POST',
+            enctype: 'multipart/form-data',
+            params: {
+              title: 'titulo', text: 'texto', url: 'link',
+              files: [{name: 'fotos', accept: ['image/*']}],
+            },
+          },
           shortcuts: [
+            {
+              name: 'Falar despesa',
+              short_name: 'Falar',
+              description: 'Lançar despesas narrando',
+              url: '/?rapido=voz',
+              icons: [{src: '/icons/icon-192.png', sizes: '192x192'}],
+            },
+            {
+              name: 'Contas em aberto',
+              short_name: 'Vencimentos',
+              description: 'Vencidas e próximas de vencer',
+              url: '/?tela=expenses&ver=vencimentos',
+              icons: [{src: '/icons/icon-192.png', sizes: '192x192'}],
+            },
             {
               name: 'Nova despesa',
               short_name: 'Nova despesa',
@@ -62,6 +87,10 @@ export default defineConfig(({mode}) => {
           // Pré-carrega todo o build, inclusive os chunks das abas lazy — sem
           // isso, abrir "Configurações" offline pela primeira vez quebraria.
           globPatterns: ['**/*.{js,css,html,png,svg,ico,woff,woff2}'],
+          // Leitor de fotos (~6 MB): só baixa quem usa, e fica guardado depois.
+          globIgnores: ['ocr/**', 'sw-extra.js'],
+          // Push e compartilhamento: código nosso dentro do SW gerado.
+          importScripts: ['/sw-extra.js'],
           navigateFallback: '/index.html',
           // Requisições de dados e do socket jamais podem cair no fallback.
           navigateFallbackDenylist: [/^\/api\//, /^\/socket\.io\//, /^\/health$/],
@@ -69,6 +98,14 @@ export default defineConfig(({mode}) => {
           clientsClaim: true,
           skipWaiting: true,
           runtimeCaching: [
+            {
+              urlPattern: ({url, sameOrigin}) => sameOrigin && url.pathname.startsWith('/ocr/'),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'leitor-de-fotos-v7',
+                cacheableResponse: {statuses: [200]},
+              },
+            },
             {
               // Fonte Inter (importada no index.css): cacheia depois do 1º uso
               // para o app não perder a tipografia offline.
@@ -91,9 +128,6 @@ export default defineConfig(({mode}) => {
         },
       }),
     ],
-    define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
-    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

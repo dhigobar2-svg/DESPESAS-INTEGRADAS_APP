@@ -51,7 +51,6 @@ Na aba **Variables**, adicione:
 |---|---|---|
 | `DATABASE_PATH` | `/data/expenses.db` | ✅ Sim — aponta o SQLite para o volume |
 | `NODE_ENV` | `production` | Opcional — o `npm run start` já define |
-| `GEMINI_API_KEY` | sua chave (se for usar a integração Gemini) | Opcional |
 
 > Não defina `PORT` manualmente — o Railway injeta esse valor e o servidor já o respeita.
 

@@ -1,36 +1,33 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { format, parseISO } from "date-fns";
-import { ptBR } from "date-fns/locale";
 import {
-  Plus, FileText, Share2, Trash2, Edit2,
+  FileText, Share2, Trash2, Edit2,
   ChevronLeft, ChevronRight, CheckCircle2, Download, StickyNote, RefreshCw, UserCheck,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useData } from "../context/DataContext";
-import { formatCurrency, cn } from "../lib/utils";
+import { formatCurrency, cn, rotuloMes } from "../lib/utils";
+import { ordenarPorUrgencia, recolherParcelas } from "../lib/vencimentos";
 import ExpenseModal from "./ExpenseModal";
 import ConfirmModal from "./ConfirmModal";
 import FilterBar from "./FilterBar";
-import FutureExpenses from "./FutureExpenses";
+import FutureExpenses, { type FiltroVencimentos } from "./FutureExpenses";
+import { BotoesRapidos, type EntradaRapida } from "./LancamentoRapido";
 import { Expense } from "../types";
 
-const PAGE_SIZE = 10;
-
-type FutureFilter = "upcoming" | "pending" | "recurring" | undefined;
+const PAGE_SIZE = 30;
 
 interface Props {
   openNewOnMount?: boolean;
   initialResponsibleFilter?: string;
   initialView?: "list" | "futures";
-  initialFutureFilter?: FutureFilter;
-  initialDateFrom?: string;
-  initialDateTo?: string;
+  initialFutureFilter?: FiltroVencimentos;
+  onRapido: (e: EntradaRapida) => void;
 }
 
 export default function ExpenseList({
   openNewOnMount = false,
-  initialResponsibleFilter = "", initialView = "list", initialFutureFilter,
-  initialDateFrom = "", initialDateTo = "",
+  initialResponsibleFilter = "", initialView = "list", initialFutureFilter, onRapido,
 }: Props) {
   const {
     expenses, categories, responsibles, incomes, incomeTypes, recurring,
@@ -46,10 +43,17 @@ export default function ExpenseList({
   const [confirmLote,      setConfirmLote]      = useState(false);
   const [editingExp,       setEditingExp]        = useState<Expense | null>(null);
   const [confirmId,        setConfirmId]        = useState<string | null>(null);
-  const [page,             setPage]             = useState(1);
+  const [limite,           setLimite]           = useState(PAGE_SIZE);
+  // Período: mês a mês por padrão — cada compra parcelada entra só com a parcela
+  // daquele mês. "todas" mostra tudo, com as parcelas futuras recolhidas.
+  const hoje     = format(new Date(), "yyyy-MM-dd");
+  const mesAtual = hoje.slice(0, 7);
+  const [mes,              setMes]              = useState(mesAtual);
+  const [todas,            setTodas]            = useState(false);
+  const [expandidas,       setExpandidas]       = useState<Set<string>>(new Set());
   const [search,           setSearch]           = useState("");
-  const [filterDateFrom,   setFilterDateFrom]   = useState(initialDateFrom);
-  const [filterDateTo,     setFilterDateTo]     = useState(initialDateTo);
+  const [filterDateFrom,   setFilterDateFrom]   = useState("");
+  const [filterDateTo,     setFilterDateTo]     = useState("");
   // Filtros de múltipla escolha: lista vazia = todos.
   const [filterCat,        setFilterCat]        = useState<string[]>([]);
   const [filterResp,       setFilterResp]       = useState<string[]>(
@@ -61,7 +65,7 @@ export default function ExpenseList({
   useEffect(() => {
     if (initialResponsibleFilter) {
       setFilterResp([initialResponsibleFilter]);
-      setPage(1);
+      setLimite(PAGE_SIZE);
     }
   }, [initialResponsibleFilter]);
 
@@ -70,8 +74,10 @@ export default function ExpenseList({
     setSelecionados(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
 
   // ── Filtering ─────────────────────────────────────────────────────────────────
+  // Busca e datas valem sobre tudo; sem elas, vale o mês escolhido.
+  const porMes = !todas && !search.trim() && !filterDateFrom && !filterDateTo;
   const filtered = useMemo(() => {
-    let list = [...expenses].sort((a, b) => b.due_date.localeCompare(a.due_date));
+    let list = ordenarPorUrgencia(expenses, hoje);
 
     if (search.trim()) {
       const q = search.toLowerCase();
@@ -83,15 +89,36 @@ export default function ExpenseList({
     }
     if (filterDateFrom) list = list.filter(e => e.due_date >= filterDateFrom);
     if (filterDateTo)   list = list.filter(e => e.due_date <= filterDateTo);
+    // No mês atual entram também as vencidas de meses anteriores: conta em
+    // atraso não pode depender de alguém lembrar de voltar o mês.
+    if (porMes) list = list.filter(e => e.due_date.startsWith(mes) || (mes === mesAtual && !e.paid && e.due_date < mes));
     if (filterCat.length)  list = list.filter(e => filterCat.includes(e.category_id));
     if (filterResp.length) list = list.filter(e => filterResp.includes(e.responsible_id));
     if (filterPaid.length) list = list.filter(e => filterPaid.includes(String(e.paid)));
 
     return list;
-  }, [expenses, search, filterDateFrom, filterDateTo, filterCat, filterResp, filterPaid, categories]);
+  }, [expenses, search, filterDateFrom, filterDateTo, filterCat, filterResp, filterPaid, categories, porMes, mes, mesAtual, hoje]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const paginated  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  // Fora da visão por mês, as parcelas futuras de cada compra ficam recolhidas
+  // (só na tela: totais e relatórios usam `filtered`, completo).
+  const { visiveis, ocultas } = useMemo(
+    () => porMes ? { visiveis: filtered, ocultas: new Map<string, number>() }
+                 : recolherParcelas(filtered, `${mesAtual}-31`, expandidas),
+    [filtered, porMes, mesAtual, expandidas]);
+  const paginated  = visiveis.slice(0, limite);
+  // O botão "ver parcelas" sai na última linha visível de cada compra.
+  const ultimaDoGrupo = new Map<string, string>();
+  for (const e of visiveis) if (e.installment_id && ocultas.has(e.installment_id)) ultimaDoGrupo.set(e.installment_id, e.id);
+
+  const doPeriodo  = porMes ? filtered.filter(e => e.due_date.startsWith(mes)) : filtered;
+  const atrasadas  = filtered.filter(e => !e.paid && e.due_date < hoje);
+  const soma       = (l: Expense[]) => l.reduce((s, e) => s + e.value, 0);
+  const mudarMes   = (d: number) => {
+    const [a, m] = mes.split("-").map(Number);
+    setMes(format(new Date(a, m - 1 + d, 1), "yyyy-MM"));
+    setSelecionados([]);
+    resetPage();
+  };
   const filteredTotal = filtered.reduce((s, e) => s + e.value, 0);
 
   // Incomes filtered by the same date range (for PDF report)
@@ -99,13 +126,14 @@ export default function ExpenseList({
     let list = [...incomes].sort((a, b) => b.date.localeCompare(a.date));
     if (filterDateFrom) list = list.filter(i => i.date >= filterDateFrom);
     if (filterDateTo)   list = list.filter(i => i.date <= filterDateTo);
+    if (porMes) list = list.filter(i => i.date.startsWith(mes));
     return list;
-  }, [incomes, filterDateFrom, filterDateTo]);
+  }, [incomes, filterDateFrom, filterDateTo, porMes, mes]);
 
   const filteredIncomeTotal = filteredIncomes.reduce((s, i) => s + i.value, 0);
   const filteredBalance     = filteredIncomeTotal - filteredTotal;
 
-  const resetPage = () => setPage(1);
+  const resetPage = () => setLimite(PAGE_SIZE);
 
   // ── Export PDF ────────────────────────────────────────────────────────────────
   const generatePDF = async () => {
@@ -123,7 +151,7 @@ export default function ExpenseList({
     // Period / filter description
     const periodPart = filterDateFrom || filterDateTo
       ? `Período: ${filterDateFrom ? format(parseISO(filterDateFrom), "dd/MM/yyyy") : "início"} até ${filterDateTo ? format(parseISO(filterDateTo), "dd/MM/yyyy") : "hoje"}`
-      : "Todas as datas";
+      : porMes ? `Mês: ${rotuloMes(mes)}${mes === mesAtual ? " (inclui vencidas de meses anteriores)" : ""}` : "Todas as datas";
     const respNames = responsibles.filter(r => filterResp.includes(r.id)).map(r => r.name);
     const respPart = respNames.length
       ? ` · ${respNames.length > 1 ? "Responsáveis" : "Responsável"}: ${respNames.join(", ")}`
@@ -251,30 +279,7 @@ export default function ExpenseList({
       initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}
       className="space-y-5"
     >
-      {/* Ações — o título da tela vive no cabeçalho verde do App */}
-      <div className="flex items-center justify-end gap-3">
-        {view === "list" && (
-          <div className="flex gap-2 flex-wrap items-center">
-            <button onClick={generatePDF}
-              className="flex items-center gap-1.5 bg-white border border-slate-200 px-3 py-2 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors">
-              <FileText size={14} /> PDF
-            </button>
-            <button onClick={exportCSV}
-              className="flex items-center gap-1.5 bg-white border border-slate-200 px-3 py-2 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors">
-              <Download size={14} /> CSV
-            </button>
-            <button onClick={shareWhatsApp}
-              className="flex items-center gap-1.5 bg-emerald-50 text-emerald-600 px-3 py-2 rounded-xl text-xs font-bold hover:bg-emerald-100 transition-colors">
-              <Share2 size={14} /> WhatsApp
-            </button>
-            <button onClick={openAdd}
-              className="bg-emerald-600 text-white p-2.5 rounded-full shadow-lg hover:bg-emerald-700 active:scale-95 transition-all"
-              title="Nova Despesa">
-              <Plus size={18} />
-            </button>
-          </div>
-        )}
-      </div>
+      <BotoesRapidos onRapido={onRapido} onManual={openAdd} />
 
       {/* Sub-tabs: lista completa vs. próximos vencimentos */}
       <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-2xl">
@@ -294,6 +299,46 @@ export default function ExpenseList({
         <FutureExpenses filter={initialFutureFilter} />
       ) : (
       <>
+      {/* Período */}
+      <div className="flex items-center gap-2">
+        <div className={cn("flex-1 flex items-center justify-between card px-1 py-1", !porMes && "opacity-50")}>
+          <button onClick={() => { setTodas(false); mudarMes(-1); }} aria-label="Mês anterior" className="p-2.5 rounded-xl hover:bg-slate-100">
+            <ChevronLeft size={18} />
+          </button>
+          <button onClick={() => { setTodas(false); setMes(mesAtual); resetPage(); }} title="Ir para o mês atual"
+            className="text-sm font-black uppercase tracking-wide">
+            {rotuloMes(mes)}
+          </button>
+          <button onClick={() => { setTodas(false); mudarMes(1); }} aria-label="Próximo mês" className="p-2.5 rounded-xl hover:bg-slate-100">
+            <ChevronRight size={18} />
+          </button>
+        </div>
+        <button onClick={() => { setTodas(v => !v); resetPage(); }} aria-pressed={todas}
+          className={cn("px-4 py-3.5 rounded-2xl text-xs font-bold uppercase tracking-wide border transition-colors",
+            todas ? "bg-emerald-600 text-white border-emerald-600" : "bg-white text-slate-600 border-slate-200")}>
+          Todas
+        </button>
+      </div>
+
+      {/* Resumo do que está na tela */}
+      <div className="card grid grid-cols-3 divide-x divide-slate-100 text-center py-3">
+        {[
+          { r: "Total",     v: soma(doPeriodo),                       c: "text-slate-800" },
+          { r: "Pago",      v: soma(doPeriodo.filter(e => e.paid)),   c: "text-emerald-600" },
+          { r: "Em aberto", v: soma(doPeriodo.filter(e => !e.paid)),  c: "text-amber-600" },
+        ].map(x => (
+          <div key={x.r} className="px-1 min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">{x.r}</p>
+            <p className={cn("text-sm min-[400px]:text-base font-black tracking-tight truncate", x.c)}>R$ {moeda(x.v)}</p>
+          </div>
+        ))}
+      </div>
+      {atrasadas.length > 0 && (
+        <p className="text-xs font-bold text-red-600 px-1">
+          {atrasadas.length} vencida{atrasadas.length > 1 ? "s" : ""} em aberto · R$ {moeda(soma(atrasadas))}
+        </p>
+      )}
+
       {/* Filters */}
       <FilterBar
         categories={categories}
@@ -340,156 +385,131 @@ export default function ExpenseList({
         </div>
       )}
 
-      {/* Table */}
-      <div className="card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200">
-                <th className="pl-4 pr-1 py-3.5 w-8">
-                  <input
-                    type="checkbox"
-                    aria-label="Selecionar todas as despesas desta página"
-                    checked={paginated.length > 0 && paginated.every(e => selecionados.includes(e.id))}
-                    onChange={e => setSelecionados(e.target.checked
-                      ? Array.from(new Set([...selecionados, ...paginated.map(x => x.id)]))
-                      : selecionados.filter(id => !paginated.some(x => x.id === id)))}
-                    className="w-4 h-4 rounded accent-emerald-600"
-                  />
-                </th>
-                {["Vencimento", "Despesa", "Valor", "Status", ""].map(h => (
-                  <th key={h} className="px-5 py-3.5 text-[12px] font-bold uppercase tracking-widest text-slate-400 last:text-right">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {paginated.map(expense => {
-                const cat  = categories.find(c => c.id === expense.category_id);
-                const resp = responsibles.find(r => r.id === expense.responsible_id);
-                return (
-                  <tr key={expense.id} className={cn("hover:bg-slate-50 transition-colors",
-                    selecionados.includes(expense.id) && "bg-emerald-50/60")}>
-                    <td className="pl-4 pr-1 py-4">
-                      <input
-                        type="checkbox"
-                        aria-label={`Selecionar ${expense.description || "despesa"}`}
-                        checked={selecionados.includes(expense.id)}
-                        onChange={() => alternarSelecao(expense.id)}
-                        className="w-4 h-4 rounded accent-emerald-600"
-                      />
-                    </td>
-                    <td className="px-5 py-4">
-                      <p className="text-sm font-bold">
-                        {expense.due_date ? format(parseISO(expense.due_date), "dd/MM/yyyy") : "—"}
-                      </p>
-                      <p className="text-[11px] text-slate-400 uppercase font-medium">{resp?.name ?? "—"}</p>
-                    </td>
-                    <td className="px-5 py-4 max-w-[200px]">
-                      <div className="flex items-center gap-1.5">
-                        <p className="text-sm font-bold text-slate-900 truncate">{expense.description || "—"}</p>
-                        {!!expense.installment_total && expense.installment_total > 1 && (
-                          <span title={`Parcela ${expense.installment_no} de ${expense.installment_total}`}
-                            className="shrink-0 text-[10px] font-bold text-indigo-600 bg-indigo-100 px-1.5 py-0.5 rounded-full uppercase tracking-widest">
-                            {expense.installment_no}/{expense.installment_total}
-                          </span>
-                        )}
-                        {expense.recurring_id && activeRecurringIds.has(expense.recurring_id) && (
-                          <span title="Repete todo mês" className="shrink-0 flex items-center gap-0.5 text-[10px] font-bold text-orange-500 bg-orange-100 px-1.5 py-0.5 rounded-full uppercase tracking-widest">
-                            <RefreshCw size={8} /> Mês
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: cat?.color ?? "#cbd5e1" }} />
-                        <p className="text-[11px] font-medium text-slate-500 uppercase truncate">{cat?.name ?? "Outros"}</p>
-                      </div>
-                      {expense.notes && (
-                        <p className="text-[11px] text-slate-400 italic mt-0.5 flex items-center gap-1 truncate">
-                          <StickyNote size={9} className="shrink-0" />
-                          {expense.notes}
-                        </p>
-                      )}
-                      {expense.created_by && (
-                        <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1 truncate">
-                          <UserCheck size={9} className="shrink-0" />
-                          lançado por {expense.created_by}
-                        </p>
-                      )}
-                    </td>
-                    <td className="px-5 py-4">
-                      <p className="text-sm font-black">R$ {moeda(expense.value)}</p>
-                    </td>
-                    <td className="px-5 py-4">
-                      <button
-                        onClick={() => togglePaid(expense.id)}
-                        className={cn(
-                          "px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-widest transition-all",
-                          expense.paid ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700",
-                        )}
-                      >
-                        {expense.paid ? "Pago" : "Pendente"}
-                      </button>
-                    </td>
-                    <td className="px-5 py-4 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          onClick={() => togglePaid(expense.id)}
-                          title={expense.paid ? "Marcar como pendente" : "Marcar como pago"}
-                          className={cn(
-                            "p-2 transition-colors bg-slate-50 rounded-lg",
-                            expense.paid
-                              ? "text-emerald-600 hover:text-amber-500"
-                              : "text-slate-400 hover:text-emerald-600",
-                          )}
-                        >
-                          <CheckCircle2 size={14} />
-                        </button>
-                        <button onClick={() => openEdit(expense)}
-                          title="Editar"
-                          className="p-2 text-slate-400 hover:text-blue-600 transition-colors bg-slate-50 rounded-lg">
-                          <Edit2 size={14} />
-                        </button>
-                        <button onClick={() => setConfirmId(expense.id)}
-                          title="Excluir"
-                          className="p-2 text-slate-400 hover:text-red-600 transition-colors bg-slate-50 rounded-lg">
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-              {paginated.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-5 py-12 text-center">
-                    <p className="text-slate-400 text-sm font-medium">Nenhuma despesa encontrada.</p>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="border-t border-slate-100 px-5 py-3 flex items-center justify-between">
-            <span className="text-xs text-slate-500 font-medium">
-              Página {page} de {totalPages} · {filtered.length} registros
-            </span>
-            <div className="flex gap-1">
-              <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
-                className="p-1.5 rounded-lg hover:bg-slate-100 disabled:opacity-30 transition-colors">
-                <ChevronLeft size={16} />
-              </button>
-              <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}
-                className="p-1.5 rounded-lg hover:bg-slate-100 disabled:opacity-30 transition-colors">
-                <ChevronRight size={16} />
-              </button>
-            </div>
-          </div>
+      {/* Lista em linhas, e não em tabela: a tabela de cinco colunas obrigava a
+          rolar para o lado no celular para achar valor e ações. */}
+      <div className="card overflow-hidden divide-y divide-slate-100">
+        {paginated.length > 0 && (
+          <label className="flex items-center gap-3 px-4 py-2.5 bg-slate-50 text-[11px] font-bold uppercase tracking-widest text-slate-500">
+            <input
+              type="checkbox"
+              checked={paginated.every(e => selecionados.includes(e.id))}
+              onChange={e => setSelecionados(e.target.checked
+                ? Array.from(new Set([...selecionados, ...paginated.map(x => x.id)]))
+                : selecionados.filter(id => !paginated.some(x => x.id === id)))}
+              className="w-4 h-4 rounded accent-emerald-600"
+            />
+            Selecionar tudo · {filtered.length} registro{filtered.length !== 1 ? "s" : ""}
+          </label>
         )}
+        {paginated.map(expense => {
+          const cat     = categories.find(c => c.id === expense.category_id);
+          const resp    = responsibles.find(r => r.id === expense.responsible_id);
+          const vencida = !expense.paid && expense.due_date < hoje;
+          const grupo   = expense.installment_id;
+          const nOcultas = grupo && ultimaDoGrupo.get(grupo) === expense.id ? ocultas.get(grupo) : undefined;
+          return (
+            <div key={expense.id} className={cn("px-4 py-3 flex gap-3",
+              vencida && "bg-red-50/50", selecionados.includes(expense.id) && "bg-emerald-50/60")}>
+              <input
+                type="checkbox"
+                aria-label={`Selecionar ${expense.description || "despesa"}`}
+                checked={selecionados.includes(expense.id)}
+                onChange={() => alternarSelecao(expense.id)}
+                className="w-4 h-4 mt-1 rounded accent-emerald-600 shrink-0"
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-start gap-2">
+                  <p className="flex-1 min-w-0 text-sm font-bold text-slate-900 break-words">
+                    {expense.description || "—"}
+                    {!!expense.installment_total && expense.installment_total > 1 && (
+                      <span title={`Parcela ${expense.installment_no} de ${expense.installment_total}`}
+                        className="ml-1.5 text-[10px] font-bold text-indigo-600 bg-indigo-100 px-1.5 py-0.5 rounded-full whitespace-nowrap">
+                        {expense.installment_no}/{expense.installment_total}
+                      </span>
+                    )}
+                    {expense.recurring_id && activeRecurringIds.has(expense.recurring_id) && (
+                      <RefreshCw size={11} className="inline ml-1.5 text-orange-500" aria-label="Recorrente" />
+                    )}
+                  </p>
+                  <p className="text-sm font-black whitespace-nowrap">R$ {moeda(expense.value)}</p>
+                </div>
+                <p className="text-[12px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                  <span className={cn("font-bold", vencida ? "text-red-600" : "text-slate-600")}>
+                    {vencida ? "Venceu " : ""}{expense.due_date ? format(parseISO(expense.due_date), "dd/MM/yyyy") : "—"}
+                  </span>
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: cat?.color ?? "#cbd5e1" }} />
+                  <span>{cat?.name ?? "Sem categoria"} · {resp?.name ?? "—"}</span>
+                </p>
+                {expense.notes && (
+                  <p className="text-[11px] text-slate-400 italic mt-0.5 flex items-center gap-1">
+                    <StickyNote size={9} className="shrink-0" /> {expense.notes}
+                  </p>
+                )}
+                {expense.created_by && (
+                  <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
+                    <UserCheck size={9} className="shrink-0" /> lançado por {expense.created_by}
+                  </p>
+                )}
+                <div className="flex items-center gap-1.5 mt-2">
+                  <button
+                    onClick={() => togglePaid(expense.id)}
+                    title={expense.paid ? "Marcar como pendente" : "Marcar como pago"}
+                    className={cn("px-3 py-1.5 rounded-full text-[11px] font-bold flex items-center gap-1.5 transition-colors",
+                      expense.paid ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-700 hover:bg-emerald-50")}
+                  >
+                    <CheckCircle2 size={13} /> {expense.paid ? "Pago" : "Marcar pago"}
+                  </button>
+                  <span className="flex-1" />
+                  <button onClick={() => openEdit(expense)} title="Editar" aria-label="Editar"
+                    className="p-2 text-slate-400 hover:text-blue-600 transition-colors bg-slate-50 rounded-lg">
+                    <Edit2 size={14} />
+                  </button>
+                  <button onClick={() => setConfirmId(expense.id)} title="Excluir" aria-label="Excluir"
+                    className="p-2 text-slate-400 hover:text-red-600 transition-colors bg-slate-50 rounded-lg">
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+                {!!nOcultas && grupo && (
+                  <button
+                    onClick={() => setExpandidas(prev => {
+                      const n = new Set(prev);
+                      if (n.has(grupo)) n.delete(grupo); else n.add(grupo);
+                      return n;
+                    })}
+                    className="mt-2 text-xs font-bold text-indigo-600 hover:underline">
+                    {expandidas.has(grupo) ? "Recolher parcelas" : `Ver mais ${nOcultas} parcela${nOcultas > 1 ? "s" : ""} futura${nOcultas > 1 ? "s" : ""}`}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+        {paginated.length === 0 && (
+          <p className="px-5 py-12 text-center text-slate-400 text-sm font-medium">
+            {porMes ? `Nenhuma despesa em ${rotuloMes(mes)}.` : "Nenhuma despesa encontrada."}
+          </p>
+        )}
+      </div>
+      {visiveis.length > limite && (
+        <button onClick={() => setLimite(l => l + PAGE_SIZE)} className="btn-secondary w-full">
+          Mostrar mais ({visiveis.length - limite})
+        </button>
+      )}
+
+      {/* Relatórios do que está filtrado */}
+      <div className="flex gap-2">
+        <button onClick={generatePDF}
+          className="flex-1 flex items-center justify-center gap-1.5 bg-white border border-slate-200 px-3 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors">
+          <FileText size={14} /> PDF
+        </button>
+        <button onClick={exportCSV}
+          className="flex-1 flex items-center justify-center gap-1.5 bg-white border border-slate-200 px-3 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors">
+          <Download size={14} /> CSV
+        </button>
+        <button onClick={shareWhatsApp}
+          className="flex-1 flex items-center justify-center gap-1.5 bg-emerald-50 text-emerald-700 px-3 py-2.5 rounded-xl text-xs font-bold hover:bg-emerald-100 transition-colors">
+          <Share2 size={14} /> WhatsApp
+        </button>
       </div>
 
       <ExpenseModal

@@ -22,15 +22,12 @@ export function isRecurringCovered(
   // pela data exata. Mensal e anual seguem comparando por mês — é o que faz os
   // lançamentos antigos (e os editados à mão pelo usuário) continuarem valendo.
   const chave = chaveOcorrencia(rec, dueDate);
-  const porData = (rec.frequency ?? "monthly") === "weekly";
 
   // A user-deleted occurrence is treated as covered so it isn't regenerated.
   if (opts.skips?.has(`${rec.id}_${chave}`)) return true;
   return expenses.some(e => {
     if (opts.unpaidOnly && e.paid) return false;
-    if (e.recurring_id && e.recurring_id === rec.id) {
-      if (porData ? e.due_date === dueDate : e.due_date?.slice(0, 7) === chave) return true;
-    }
+    if (e.recurring_id && e.recurring_id === rec.id && chaveDaLinha(e, rec) === chave) return true;
     return e.description === rec.description && e.due_date === dueDate && e.value === rec.value;
   });
 }
@@ -97,8 +94,10 @@ export function ocorrenciasNoMes(rec: RegraRecorrencia, ano: number, mes1: numbe
     return [recurringDueDate(ano, mes1, rec.day_of_month)];
   }
 
-  // Mensal: com intervalo > 1 (bimestral, trimestral…) só nos meses do ciclo.
-  if (n > 1 && rec.start_date) {
+  // Mensal: nunca antes do mês de início (senão uma recorrência criada hoje
+  // "nascia" com meses vencidos que nunca existiram) e, com intervalo > 1
+  // (bimestral, trimestral…), só nos meses do ciclo.
+  if (rec.start_date) {
     const anoInicio = Number(rec.start_date.slice(0, 4));
     const mesInicio = Number(rec.start_date.slice(5, 7));
     const passados  = (ano - anoInicio) * 12 + (mes1 - mesInicio);
@@ -115,6 +114,27 @@ export function ocorrenciasNoMes(rec: RegraRecorrencia, ano: number, mes1: numbe
  */
 export function chaveOcorrencia(rec: RegraRecorrencia, dataISO: string): string {
   return (rec.frequency ?? "monthly") === "weekly" ? dataISO : dataISO.slice(0, 7);
+}
+
+/** Id determinístico de uma ocorrência — o mesmo em qualquer aparelho. */
+export const idOcorrencia = (rec: RegraRecorrencia, dataISO: string): string =>
+  `rec_${rec.id}_${chaveOcorrencia(rec, dataISO)}`;
+
+/**
+ * A qual ocorrência da regra uma despesa já lançada corresponde.
+ *
+ * O id determinístico manda sobre o vencimento: quem adia a conta de outubro
+ * para 5 de novembro continua tendo pago/devendo a de OUTUBRO. Olhar só o
+ * vencimento fazia a de novembro ser dada como lançada — e ela sumia.
+ */
+export function chaveDaLinha(e: Pick<Expense, "id" | "due_date">, rec: RegraRecorrencia): string {
+  const semanal = (rec.frequency ?? "monthly") === "weekly";
+  const prefixo = `rec_${rec.id}_`;
+  if (e.id.startsWith(prefixo)) {
+    const resto = e.id.slice(prefixo.length);
+    if (semanal ? resto.length === 10 : resto.length >= 7) return semanal ? resto : resto.slice(0, 7);
+  }
+  return semanal ? e.due_date ?? "" : (e.due_date ?? "").slice(0, 7);
 }
 
 /** Rótulo curto da frequência, para a interface. */
@@ -158,7 +178,12 @@ export function findRecurringDuplicates(expenses: Expense[]): Set<string> {
       Number(!a.id.startsWith("rec_")) - Number(!b.id.startsWith("rec_")) ||
       (a.created_at ?? "").localeCompare(b.created_at ?? "") ||
       a.id.localeCompare(b.id));
-    for (const extra of sorted.slice(1)) dupes.add(extra.id);
+    for (const extra of sorted.slice(1)) {
+      // Dois ids determinísticos diferentes são DUAS ocorrências (ex.: a de
+      // outubro adiada para o mesmo dia da de novembro), nunca uma cópia.
+      if (extra.id.startsWith("rec_") && sorted[0].id.startsWith("rec_")) continue;
+      dupes.add(extra.id);
+    }
   }
   return dupes;
 }
@@ -240,6 +265,23 @@ export function somarMeses(dataISO: string, meses: number): string {
   const [ano, mes, dia] = dataISO.split("-").map(Number);
   const alvo = new Date(ano, mes - 1 + meses, 1);
   return recurringDueDate(alvo.getFullYear(), alvo.getMonth() + 1, dia);
+}
+
+/** Uma despesa por parcela, todas ligadas pelo mesmo `installment_id`. */
+export function gerarParcelas(base: Expense, n: number, valorEhTotal: boolean): Expense[] {
+  const valores = dividirParcelas(valorEhTotal ? base.value : base.value * n, n);
+  const grupo   = generateId();
+  return valores.map((valor, i) => ({
+    ...base,
+    id:                i === 0 ? base.id : generateId(),
+    due_date:          somarMeses(base.due_date, i),
+    value:             valor,
+    // Só a primeira pode já estar paga; as seguintes nascem em aberto.
+    paid:              i === 0 ? base.paid : 0,
+    installment_id:    grupo,
+    installment_no:    i + 1,
+    installment_total: n,
+  }));
 }
 
 export function generateId(): string {

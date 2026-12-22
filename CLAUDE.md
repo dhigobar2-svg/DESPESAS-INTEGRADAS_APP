@@ -32,7 +32,7 @@ belongs in *both* `server.ts` and `netlify/functions/api.mts`.
 │   │                        # offline reconciliation, recurring materialisation, CRUD
 │   ├── components/
 │   │   ├── Dashboard.tsx      # "Visão Geral": KPIs, insights, charts, budgets (Recharts)
-│   │   ├── ExpenseList.tsx    # Expense table, filters, pagination, PDF/CSV/WhatsApp export
+│   │   ├── ExpenseList.tsx    # Expense list by month, overdue first, future instalments folded, exports
 │   │   ├── ExpenseModal.tsx   # Add/edit expense + recurrence toggle + duplicate warning
 │   │   ├── FutureExpenses.tsx # Overdue + upcoming view, virtual recurring occurrences
 │   │   ├── Incomes.tsx        # Incomes list ("Entradas / Receitas")
@@ -124,7 +124,7 @@ npm run icons     # Regenerate the PWA icons in public/icons/
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/data` | Returns all data: `{ expenses, categories, responsibles, profile, budgets, recurring, incomes, incomeTypes, recurringIncomes, recurringSkips, notes }` |
-| `POST` | `/api/sync` | Upserts (`REPLACE INTO`) any subset of tables; columns are whitelisted per table AND resolved **per item** (items in one batch may have different key sets). Emits `data_updated`. |
+| `POST` | `/api/sync` | Upserts (`INSERT … ON CONFLICT DO UPDATE`) any subset of tables; columns are whitelisted per table AND resolved **per item** (items in one batch may have different key sets). Emits `data_updated`. |
 | `DELETE` | `/api/:table/:id` | Deletes a row (tables whitelisted; categories/responsibles in use by an expense are rejected with HTTP 400 + pt-BR message) |
 | `POST` | `/api/delete/:table/:id` | Same as DELETE — fallback for environments that block the DELETE method (this is what the frontend uses) |
 
@@ -356,6 +356,32 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
   masking either would defeat the purpose. Percentages and chart bar *lengths*
   stay visible; only the amounts are hidden.
 
+### Contas em aberto, lançamento rápido, painel e notificações
+- **One rule for "open bills"**: `src/lib/vencimentos.ts` (pure). Home, Vencimentos,
+  Dashboard and push notifications all use it; never re-implement the filter in a
+  screen. An unpaid bill stays listed until paid, skipped or deleted; overdue bills show
+  under every filter of Vencimentos except where "Recorrentes" narrows them.
+- A **virtual** occurrence carries its final deterministic id: saving it materialises it.
+  Trash on it skips that occurrence (`pularOcorrencia`), never the whole template.
+  Turning a template off first materialises its unpaid past occurrences.
+- `ExpenseList` defaults to one month (+ older overdue); "Todas" folds future
+  instalments with `recolherParcelas`. Exports always use the full filtered set.
+- **Quick entry** (`LancamentoRapido.tsx`): voice (browser SpeechRecognition), photo or
+  screenshot (Tesseract, on device, files served from `/ocr`, copied by
+  `scripts/copiar-ocr.mjs`, git-ignored). Text → draft in `lib/interpretar.ts` (pure,
+  tested). Images are never uploaded or stored. Nothing is saved without one tap.
+- **Share target** (Android): `POST /compartilhar` is answered by `public/sw-extra.js`,
+  which is imported into the generated service worker and also handles push.
+- **Dashboard** layout and period: `lib/painel.ts`, saved per device (`painel_v1`).
+- **Push**: `src/server/push.ts` is shared by both backends; routes `/api/push/chave`
+  (GET), `/inscrever`, `/cancelar`, `/teste` (POST). VAPID keys are generated once into
+  `app_config`; neither that table nor `push_subscriptions` goes into `/api/data` or
+  backups. Daily send: `netlify/functions/avisos-vencimento.mts` (8h Brasília, retry 11h);
+  `server.ts` uses an interval. One notice per device per day.
+- `mutacoes` counter: a `/api/data` response that started before a local change is
+  discarded and refetched, otherwise it would hide what was just saved.
+- `npm test` runs parser, due-date and Postgres (PGlite) tests.
+
 ### Other conventions in the data layer
 
 - On mount and network failure, state falls back to localStorage (offline mode); when
@@ -386,7 +412,7 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
    are the norm inside `src/`.
 8. **Socket.IO client** is initialized once in `DataProvider`'s mount effect and
    disconnected on cleanup — mirror this pattern for any additional socket usage.
-9. **`/api/sync` uses `REPLACE INTO`** (upsert by primary key) — re-sending rows is
+9. **`/api/sync` is a real upsert** (`ON CONFLICT(id) DO UPDATE`, never `REPLACE INTO`: REPLACE deletes the row first and `ON DELETE SET NULL` wiped the category of every linked expense) — re-sending rows is
    idempotent. Rows are replaced whole: always send full objects, never partial diffs.
 10. **Do not add a separate frontend dev server** (`vite dev`). Always start via
     `npm run dev` (`tsx server.ts`) so the API and frontend run on the same port.
@@ -408,7 +434,6 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
 | Variable | Used by | Purpose |
 |---|---|---|
 | `DATABASE_PATH` | `server.ts` | SQLite file location (persistent volume in production; defaults to `expenses.db`) |
-| `GEMINI_API_KEY` | `vite.config.ts` | Exposed to frontend as `process.env.GEMINI_API_KEY` (available for future Gemini AI integration) |
 | `DISABLE_HMR` | `vite.config.ts` | Set to `"true"` to disable Vite HMR (used by AI Studio environment) |
 | `NODE_ENV` | `server.ts` | `"production"` switches to static file serving |
 

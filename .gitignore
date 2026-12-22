@@ -9,3 +9,4 @@ coverage/
 expenses.db
 *.db
 .netlify/
+public/ocr/

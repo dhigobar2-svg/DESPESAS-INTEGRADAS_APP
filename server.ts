@@ -6,6 +6,7 @@ import Database from "better-sqlite3";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createHash, timingSafeEqual } from "crypto";
+import { enviarAvisos, hojeEmBrasilia, horaEmBrasilia, rotaPush, type RepoPush } from "./src/server/push.ts";
 import { mkdirSync, writeFileSync, readdirSync, readFileSync, unlinkSync } from "fs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -182,6 +183,52 @@ for (const t of ["expenses", "categories", "responsibles", "budgets",
 // Key/value store for one-time maintenance flags.
 db.exec("CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT);");
 
+// Notificações com o app fechado — mesmas tabelas do Postgres (schema.mjs).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+    usuario TEXT, escopo TEXT NOT NULL DEFAULT 'todas',
+    dias INTEGER NOT NULL DEFAULT 3, ultimo_envio TEXT);
+  CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`);
+
+const repoPush: RepoPush = {
+  async lerConfig(k) {
+    return (db.prepare("SELECT value FROM app_config WHERE key = ?").get(k) as { value: string } | undefined)?.value;
+  },
+  async criarConfig(k, v) { db.prepare("INSERT OR IGNORE INTO app_config (key, value) VALUES (?, ?)").run(k, v); },
+  async listar() { return db.prepare("SELECT * FROM push_subscriptions").all() as never; },
+  async salvar(i) {
+    db.prepare(`INSERT INTO push_subscriptions (endpoint, p256dh, auth, usuario, escopo, dias)
+                VALUES (@endpoint, @p256dh, @auth, @usuario, @escopo, @dias)
+                ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
+                  usuario = excluded.usuario, escopo = excluded.escopo, dias = excluded.dias`)
+      .run({ ...i, usuario: i.usuario ?? null });
+  },
+  async remover(e) { db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").run(e); },
+  async reservarEnvio(e, dia) {
+    return db.prepare(`UPDATE push_subscriptions SET ultimo_envio = ?
+                       WHERE endpoint = ? AND (ultimo_envio IS NULL OR ultimo_envio < ?)`).run(dia, e, dia).changes > 0;
+  },
+  async liberarEnvio(e) { db.prepare("UPDATE push_subscriptions SET ultimo_envio = NULL WHERE endpoint = ?").run(e); },
+  async dados() {
+    const q = (sql: string) => db.prepare(sql).all() as never;
+    return {
+      expenses: q("SELECT * FROM expenses WHERE paid = 0 OR recurring_id IS NOT NULL"),
+      recurring: q("SELECT * FROM recurring_expenses"),
+      recurringSkips: q("SELECT * FROM recurring_skips"),
+      responsibles: q("SELECT id, name FROM responsibles"),
+    };
+  },
+};
+
+// Uma vez por dia, a partir das 8h de Brasília (na Netlify quem faz isso é a
+// função agendada avisos-vencimento). `ultimo_envio` impede repetição.
+setInterval(() => {
+  if (horaEmBrasilia() < 8) return;
+  enviarAvisos(repoPush, hojeEmBrasilia()).catch(err => console.warn("[avisos] falhou:", err));
+}, 10 * 60_000).unref();
+
 // Índices para as consultas que o app realmente faz: listagem por vencimento /
 // data, os filtros por mês e as buscas por template de recorrência (usadas na
 // materialização mensal e na deduplicação que roda a cada start).
@@ -243,10 +290,20 @@ function dedupRecurringOccurrences() {
           ORDER BY paid DESC,
                    (CASE WHEN id LIKE 'rec\\_%' ESCAPE '\\' THEN 0 ELSE 1 END),
                    created_at ASC, rowid ASC
-        ) AS rn
+        ) AS rn,
+        FIRST_VALUE(id) OVER (
+          PARTITION BY recurring_id, due_date, value,
+                       COALESCE(description, ''), COALESCE(responsible_id, '')
+          ORDER BY paid DESC,
+                   (CASE WHEN id LIKE 'rec\\_%' ESCAPE '\\' THEN 0 ELSE 1 END),
+                   created_at ASC, rowid ASC
+        ) AS mantida
         FROM expenses
         WHERE recurring_id IS NOT NULL AND recurring_id != ''
       ) WHERE rn > 1
+        -- Dois ids determinísticos são duas ocorrências (uma delas adiada para o
+        -- vencimento da outra), nunca uma cópia: não apaga.
+        AND NOT (id LIKE 'rec\\_%' ESCAPE '\\' AND mantida LIKE 'rec\\_%' ESCAPE '\\')
     );
   `);
 }
@@ -354,14 +411,26 @@ function syncItems(table: string, items: unknown[]): string[] {
       let stmt = stmtCache.get(key);
       if (!stmt) {
         const placeholders = cols.map(() => "?").join(",");
-        stmt = db.prepare(`REPLACE INTO ${table} (${key}) VALUES (${placeholders})`);
+        // Upsert de verdade, e não REPLACE: REPLACE apaga a linha e recria, o que
+        // disparava ON DELETE SET NULL — renomear uma categoria deixava todas as
+        // despesas dela sem categoria — e zerava colunas não enviadas.
+        const updates = cols.filter(c => c !== "id").map(c => `${c} = excluded.${c}`).join(", ");
+        stmt = db.prepare(`INSERT INTO ${table} (${key}) VALUES (${placeholders}) ` +
+          (updates ? `ON CONFLICT(id) DO UPDATE SET ${updates}` : "ON CONFLICT(id) DO NOTHING"));
         stmtCache.set(key, stmt);
+      }
+
+      // UNIQUE(category_id, month): copiar orçamentos gera id novo (igual à api.mts).
+      if (table === "budgets" && row.category_id && row.month) {
+        db.prepare("DELETE FROM budgets WHERE category_id = ? AND month = ? AND id <> ?")
+          .run(row.category_id, row.month, row.id);
       }
 
       stmt.run(cols.map(col => {
         const v = row[col] ?? null;
         // Empty foreign-key strings would violate FK constraints — store NULL.
-        return (v === "" && col.endsWith("_id")) ? null : v;
+        if (v === "" && col.endsWith("_id")) return null;
+        return typeof v === "boolean" ? Number(v) : v;
       }));
     }
   })(items);
@@ -576,6 +645,17 @@ async function startServer() {
     try {
       res.type("application/json").send(readFileSync(path.join(BACKUP_DIR, chave), "utf-8"));
     } catch { res.status(404).json({ error: "Backup não encontrado." }); }
+  });
+
+  // Notificações: chave pública, inscrição, preferências e teste.
+  app.all("/api/push/:acao", async (req, res) => {
+    try {
+      const r = await rotaPush(repoPush, req.method, req.params.acao, req.body ?? {});
+      res.status(r.status).json(r.corpo);
+    } catch (err) {
+      console.error("Push error:", err);
+      res.status(500).json({ error: "Erro interno no servidor." });
+    }
   });
 
   // DELETE /api/:table/:id

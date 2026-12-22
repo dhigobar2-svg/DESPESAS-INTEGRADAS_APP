@@ -6,12 +6,12 @@ import { Expense } from "../types";
 import { useData } from "../context/DataContext";
 import CurrencyInput from "./CurrencyInput";
 import {
-  generateId, dividirParcelas, somarMeses, formatCurrency, cn, rotuloMes,
+  generateId, dividirParcelas, gerarParcelas, formatCurrency, cn, rotuloMes,
 } from "../lib/utils";
 
 // Frequências oferecidas na interface. Cada uma vira um par
 // (frequency, interval_n) — o usuário escolhe uma coisa só.
-const FREQUENCIAS = [
+export const FREQUENCIAS = [
   { valor: "weekly-1",  rotulo: "Toda semana" },
   { valor: "weekly-2",  rotulo: "A cada 15 dias" },
   { valor: "monthly-1", rotulo: "Todo mês" },
@@ -21,7 +21,7 @@ const FREQUENCIAS = [
   { valor: "yearly-1",  rotulo: "Todo ano" },
 ] as const;
 
-const partesFrequencia = (v: string) => {
+export const partesFrequencia = (v: string) => {
   const [freq, n] = v.split("-");
   return { frequency: freq as "weekly" | "monthly" | "yearly", interval_n: Number(n) };
 };
@@ -29,20 +29,22 @@ const partesFrequencia = (v: string) => {
 interface Props {
   open:          boolean;
   editing:       Expense | null;
-  defaultValues?: Partial<Expense>;  // used when duplicating
+  /** Ocorrência prevista de uma recorrência: `id` é o determinístico dela. */
+  defaultValues?: Partial<Expense>;
   onClose:       () => void;
 }
 
 export default function ExpenseModal({ open, editing, defaultValues, onClose }: Props) {
   const {
     categories, responsibles, expenses, recurring, budgets,
-    saveExpense, saveRecurring, addToast, deviceUser,
+    saveExpense, lancarDespesas, saveRecurring, addToast, deviceUser,
   } = useData();
 
   // The template this expense is currently linked to (if any).
-  const linkedTemplate = editing?.recurring_id
-    ? recurring.find(r => r.id === editing.recurring_id)
-    : undefined;
+  // Vale também para a ocorrência prevista: sem isso a tela abria com "Repetir"
+  // desligado, e salvar DESATIVAVA a recorrência — sumindo com as próximas.
+  const recurringId = editing?.recurring_id ?? defaultValues?.recurring_id;
+  const linkedTemplate = recurringId ? recurring.find(r => r.id === recurringId) : undefined;
 
   const [isRecurring,     setIsRecurring]     = useState(false);
   const [freqEscolhida,   setFreqEscolhida]   = useState("monthly-1");
@@ -75,7 +77,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
       setCategoriaId(editing?.category_id ?? defaultValues?.category_id ?? categories[0]?.id ?? "");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editing?.id]);
+  }, [open, editing?.id, defaultValues?.id]);
 
   // ── Centralised save (called both on first submit and on duplicate-confirm) ──
   const doSave = (expense: Expense) => {
@@ -129,7 +131,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
       saveExpense(expense, !!editing);
       // Turned off: stop the recurrence (past entries are kept).
       if (linked && linked.active) {
-        saveRecurring({ ...linked, active: 0 }, true);
+        saveRecurring({ ...linked, active: 0 }, true, expense.id);
         addToast("info", "Recorrência desativada — não será mais lançada nos próximos meses.");
       }
     }
@@ -141,26 +143,8 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
   // Compra parcelada: uma despesa por mês, todas ligadas pelo mesmo
   // installment_id. O valor digitado pode ser o total ou o de cada parcela.
   const salvarParcelado = (base: Expense, n: number) => {
-    const total = valorEhTotal ? base.value : base.value * n;
-    const valores = dividirParcelas(total, n);
-    const grupo = generateId();
-
-    valores.forEach((valor, i) => {
-      saveExpense({
-        ...base,
-        id:                i === 0 ? base.id : generateId(),
-        description:       base.description,
-        due_date:          somarMeses(base.due_date, i),
-        value:             valor,
-        // Só a primeira pode já estar paga; as seguintes nascem em aberto.
-        paid:              i === 0 ? base.paid : 0,
-        installment_id:    grupo,
-        installment_no:    i + 1,
-        installment_total: n,
-      }, i === 0 && !!editing);
-    });
-
-    addToast("success", `${n} parcelas de R$ ${formatCurrency(valores[0])} lançadas!`);
+    const linhas = gerarParcelas(base, n, valorEhTotal);
+    lancarDespesas(linhas, [], `${n} parcelas de R$ ${formatCurrency(linhas[0].value)} lançadas!`);
     setPendingExpense(null);
     onClose();
   };
@@ -178,7 +162,10 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
     }
 
     const expense: Expense = {
-      id:             editing?.id ?? generateId(),
+      // Parte da linha original: o sync troca a linha inteira, e os campos que o
+      // formulário não mostra (nº da parcela, grupo) se perdiam ao editar.
+      ...editing,
+      id:             editing?.id ?? defaultValues?.id ?? generateId(),
       category_id:    fd.get("category")    as string,
       // Trim: espaços extras burlavam o alerta de duplicidade e criavam
       // descrições visualmente idênticas porém distintas.
@@ -213,7 +200,8 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
   };
 
   const confirmDuplicate = () => {
-    if (pendingExpense) doSave(pendingExpense);
+    if (!pendingExpense) return;
+    if (parcelas > 1) salvarParcelado(pendingExpense, parcelas); else doSave(pendingExpense);
   };
 
   const cancelDuplicate = () => setPendingExpense(null);
@@ -228,8 +216,8 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
 
   // Resolve default values: editing > defaultValues > empty
   const defDesc  = editing?.description    ?? defaultValues?.description    ?? "";
-  const defVal   = editing?.value          ?? defaultValues?.value;
-  const defResp  = editing?.responsible_id ?? defaultValues?.responsible_id ?? responsibles[0]?.id ?? "";
+  const defResp  = editing?.responsible_id ?? defaultValues?.responsible_id
+    ?? responsibles.find(r => deviceUser && r.name === deviceUser)?.id ?? responsibles[0]?.id ?? "";
   const defPaid  = editing?.paid === 1;
   const defNotes = editing?.notes          ?? defaultValues?.notes          ?? "";
 
@@ -262,7 +250,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
           >
             <div className="p-8">
               <h2 className="text-xl font-black tracking-tighter uppercase mb-6">
-                {editing ? "Editar Despesa" : defaultValues ? "Duplicar Despesa" : "Nova Despesa"}
+                {editing ? "Editar Despesa" : defaultValues ? "Lançar Despesa" : "Nova Despesa"}
               </h2>
 
               <form onSubmit={handleSubmit} className="space-y-4">
@@ -355,7 +343,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
                 </div>
 
                 {/* Parcelamento — só faz sentido em lançamento novo */}
-                {!editing && (
+                {!editing && !defaultValues && !isRecurring && (
                   <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
                     <div className="flex items-center justify-between gap-3">
                       <div>
@@ -416,7 +404,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
                 </div>
 
                 {/* Repetir todo mês — disponível ao criar e ao editar */}
-                <div
+                {parcelas === 1 && !editing?.installment_id && <div
                   onClick={() => setIsRecurring(v => !v)}
                   className={`flex items-center gap-3 py-3 px-4 rounded-2xl border-2 cursor-pointer transition-all ${
                     isRecurring
@@ -442,7 +430,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
                   }`}>
                     {isRecurring && <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>}
                   </div>
-                </div>
+                </div>}
 
                 {/* Frequência — só aparece com a repetição ligada. Uma escolha
                     só, em vez de expor "tipo" e "a cada N" separadamente. */}

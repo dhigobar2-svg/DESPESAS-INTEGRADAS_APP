@@ -1,16 +1,19 @@
-import React, { useState, useEffect, lazy, Suspense } from "react";
+import React, { useState, useEffect, useMemo, lazy, Suspense } from "react";
 import { format } from "date-fns";
 import {
   BarChart3, ListOrdered, Settings as SettingsIcon,
   ChevronLeft, ChevronRight, Wifi, WifiOff, HardDrive,
   TrendingUp, NotebookPen, Loader2, UploadCloud,
-  Wallet, Coins, Eye, EyeOff, Clock, ArrowDown, TrendingDown, CalendarClock, CalendarSync,
+  AlertTriangle, Wallet, Coins, Eye, EyeOff, Clock, ArrowDown, TrendingDown, CalendarClock, CalendarSync,
 } from "lucide-react";
 import { DataProvider, useData } from "./context/DataContext";
-import { cn, isRecurringCovered, buildSkipSet, ocorrenciasNoMes } from "./lib/utils";
+import { cn, buildSkipSet } from "./lib/utils";
+import { contasEmAberto, somarDias, valorMensal } from "./lib/vencimentos";
 import Toast from "./components/Toast";
 import LockScreen from "./components/LockScreen";
 import QuemUsa from "./components/QuemUsa";
+import LancamentoRapido, { BotoesRapidos, type EntradaRapida } from "./components/LancamentoRapido";
+import type { FiltroVencimentos } from "./components/FutureExpenses";
 
 // Lazy-loaded tabs keep the heavy chart/PDF libraries out of the initial bundle.
 const Dashboard         = lazy(() => import("./components/Dashboard"));
@@ -20,7 +23,6 @@ const Notes             = lazy(() => import("./components/Notes"));
 const Settings          = lazy(() => import("./components/Settings"));
 
 type Tab = "menu" | "overview" | "expenses" | "incomes" | "notes" | "settings";
-type FutureFilter = "upcoming" | "pending" | "recurring" | undefined;
 
 // Título exibido no cabeçalho verde de cada tela interna. As telas não repetem
 // mais esse título no corpo — ele vive só aqui.
@@ -41,8 +43,7 @@ const saudacaoDoDia = (h: number) =>
 interface NavState {
   despTab?: Tab;
   view?: "list" | "futures";
-  filter?: FutureFilter;
-  dateRange?: { from: string; to: string } | null;
+  filter?: FiltroVencimentos;
   noteEditor?: boolean; // entry owned by the Notes full-screen editor
 }
 
@@ -54,12 +55,10 @@ function Shell() {
     expenses, recurring, recurringSkips, incomes,
     valoresOcultos, alternarValores, moeda,
   } = useData();
-  const skipSet = buildSkipSet(recurringSkips);
   const [activeTab, setActiveTab] = useState<Tab>("menu");
   // Drives the "Minhas Despesas" sub-tab (full list vs. próximos vencimentos).
   const [expensesView,   setExpensesView]   = useState<"list" | "futures">("list");
-  const [futuresFilter,  setFuturesFilter]  = useState<FutureFilter>(undefined);
-  const [expensesDateRange, setExpensesDateRange] = useState<{ from: string; to: string } | null>(null);
+  const [futuresFilter,  setFuturesFilter]  = useState<FiltroVencimentos | undefined>(undefined);
   const [expensesNonce,  setExpensesNonce]  = useState(0);
 
   const isMenu = activeTab === "menu";
@@ -79,49 +78,28 @@ function Shell() {
     .filter(e => e.due_date?.startsWith(mm))
     .reduce((s, e) => s + e.value, 0);
 
-  // Pending = current month unpaid + any overdue from previous months
-  const pendingMonth = expenses
-    .filter(e => !e.paid && (e.due_date?.startsWith(mm) || (e.due_date && e.due_date < mm)))
-    .reduce((s, e) => s + e.value, 0);
-
-  // Local (não UTC): em UTC-3 o dia "virava" às 21h e os contadores de
-  // vencidas / vence em breve ficavam errados até a meia-noite.
+  // Local (não UTC): em UTC-3 o dia "virava" às 21h.
   const today   = format(now, "yyyy-MM-dd");
-  const in7days = format(new Date(now.getTime() + 7 * 86_400_000), "yyyy-MM-dd");
+  const in7days = somarDias(today, 7);
+  const fimMes  = format(new Date(now.getFullYear(), now.getMonth() + 1, 0), "yyyy-MM-dd");
+  const fimProx = format(new Date(now.getFullYear(), now.getMonth() + 2, 0), "yyyy-MM-dd");
 
-  // Virtual future dates from active recurring expenses (not yet auto-created
-  // as real expenses). A paid occurrence counts as covered — otherwise the
-  // badges keep counting months the user already settled.
-  const virtualRecurringFutureDates: string[] = [];
-  for (const rec of recurring.filter(r => r.active)) {
-    for (let mo = 0; mo <= 2; mo++) {
-      const base = new Date(now.getFullYear(), now.getMonth() + mo, 1);
-      // Semanal rende várias datas no mesmo mês.
-      for (const dateStr of ocorrenciasNoMes(rec, base.getFullYear(), base.getMonth() + 1)) {
-        if (dateStr <= today) continue;
-        if (!isRecurringCovered(expenses, rec, dateStr, { skips: skipSet })) {
-          virtualRecurringFutureDates.push(dateStr);
-        }
-      }
-    }
-  }
+  // Mesma regra da tela Vencimentos e das notificações (lib/vencimentos.ts).
+  const abertas = useMemo(
+    () => contasEmAberto(expenses, recurring, buildSkipSet(recurringSkips), today, fimProx),
+    [expenses, recurring, recurringSkips, today, fimProx],
+  );
+  const vencidas          = abertas.filter(e => e.due_date < today);
+  const totalVencidas     = vencidas.reduce((s, e) => s + e.value, 0);
+  // Pendente = em aberto até o fim do mês, inclusive o que venceu antes dele.
+  const pendingMonth      = abertas.filter(e => e.due_date <= fimMes).reduce((s, e) => s + e.value, 0);
+  // Inclui as que vencem HOJE, que antes não contavam nem aqui nem em vencidas.
+  const futureCount       = abertas.length - vencidas.length;
+  const urgentFutureCount = abertas.filter(e => e.due_date >= today && e.due_date <= in7days).length;
 
-  const futureCount = expenses.filter(e => {
-    try { return !e.paid && e.due_date > today; }
-    catch { return false; }
-  }).length + virtualRecurringFutureDates.length;
-
-  // Expenses due within the next 7 days (urgent alert)
-  const urgentFutureCount = expenses.filter(e => {
-    try { return !e.paid && e.due_date > today && e.due_date <= in7days; }
-    catch { return false; }
-  }).length + virtualRecurringFutureDates.filter(d => d <= in7days).length;
-
-
-  const recurringTotal = recurring
-    .filter(r => r.active)
-    .reduce((s, r) => s + r.value, 0);
-
+  // Semanal e anual convertidas para o peso mensal (somar o valor cheio fazia o
+  // IPVA anual contar como se fosse pago todo mês).
+  const recurringTotal = recurring.filter(r => r.active).reduce((s, r) => s + valorMensal(r), 0);
   const recurringCount = recurring.filter(r => r.active).length;
 
   // Income for current month
@@ -137,7 +115,6 @@ function Shell() {
     setActiveTab(st?.despTab ?? "menu");
     setExpensesView(st?.view ?? "list");
     setFuturesFilter(st?.filter);
-    setExpensesDateRange(st?.dateRange ?? null);
     setExpensesNonce(n => n + 1);
     window.scrollTo(0, 0);
   };
@@ -149,6 +126,8 @@ function Shell() {
   // abre a tela pedida — e o modal de nova despesa — já na abertura. O
   // parâmetro é consumido na hora para não reabrir o modal ao voltar.
   const [abrirNovaDespesa, setAbrirNovaDespesa] = useState(false);
+  // Lançamento por voz, foto, print ou conteúdo compartilhado por outro app.
+  const [rapido, setRapido] = useState<EntradaRapida | null>(null);
   // Pergunta "quem usa este aparelho" — uma vez só, guardada neste aparelho.
   const [perguntarQuemUsa, setPerguntarQuemUsa] = useState(() => {
     try { return !localStorage.getItem("device_user_asked") && !localStorage.getItem("device_user"); }
@@ -164,8 +143,29 @@ function Shell() {
       if (tela && TABS_ATALHO.includes(tela)) {
         atalho = tela;
         setAbrirNovaDespesa(params.get("novo") === "1");
-        applyNav({ despTab: tela });
-        history.replaceState({ despTab: tela } as NavState, "", location.pathname);
+        const st: NavState = { despTab: tela, view: params.get("ver") === "vencimentos" ? "futures" : undefined };
+        applyNav(st);
+        // O menu fica embaixo na pilha: o voltar do celular leva ao início em vez
+        // de fechar o app aberto pela notificação ou pelo atalho.
+        history.replaceState({ despTab: "menu" } as NavState, "", location.pathname);
+        history.pushState(st, "");
+      }
+      const modo = params.get("rapido");
+      if (modo) history.replaceState({ despTab: "menu" } as NavState, "", location.pathname);
+      if (modo === "voz") setRapido({ tipo: "voz" });
+      if (modo === "compartilhado") {
+        caches.open("compartilhado").then(async cache => {
+          const arquivos: Blob[] = [];
+          let texto = "";
+          for (const k of await cache.keys()) {
+            const res = await cache.match(k);
+            if (!res) continue;
+            if (k.url.endsWith("/texto")) texto = await res.text(); else arquivos.push(await res.blob());
+          }
+          await caches.delete("compartilhado");
+          if (arquivos.length)   setRapido({ tipo: "arquivos", arquivos, texto });
+          else if (texto.trim()) setRapido({ tipo: "texto", texto });
+        }).catch(() => { /* nada foi compartilhado */ });
       }
     } catch { /* ignore */ }
     if (!atalho) {
@@ -182,6 +182,7 @@ function Shell() {
   }, []);
 
   const navigate = (st: NavState) => {
+    setAbrirNovaDespesa(false); // só na abertura pelo atalho, não a cada visita
     try { history.pushState(st, ""); } catch { /* ignore */ }
     applyNav(st);
   };
@@ -199,15 +200,13 @@ function Shell() {
   };
 
   // Open "Minhas Despesas" already on the upcoming/overdue sub-tab with a filter.
-  const goToFutures = (filter?: FutureFilter) => navigate({ despTab: "expenses", view: "futures", filter });
+  const goToFutures = (filter?: FiltroVencimentos) => navigate({ despTab: "expenses", view: "futures", filter });
 
   const goToIncomes = () => navigate({ despTab: "incomes" });
 
   // Open the full expense list filtered to the current month (Total Geral tile).
   const goToMonthExpenses = () => {
-    const from = `${mm}-01`;
-    const to   = format(new Date(now.getFullYear(), now.getMonth() + 1, 0), "yyyy-MM-dd");
-    navigate({ despTab: "expenses", view: "list", dateRange: { from, to } });
+    navigate({ despTab: "expenses", view: "list" });
   };
 
   const MenuButton = ({
@@ -530,6 +529,27 @@ function Shell() {
                 </div>
               </div>
 
+              {/* Conta vencida nunca pode passar despercebida */}
+              {vencidas.length > 0 && (
+                <button onClick={() => goToFutures("overdue")}
+                  className="w-full flex items-center gap-3 rounded-2xl bg-red-600 text-white px-4 py-3.5 text-left shadow-md active:scale-[0.99] transition-transform">
+                  <AlertTriangle size={22} className="shrink-0" />
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-black">
+                      {contagem(vencidas.length)} conta{vencidas.length > 1 ? "s" : ""} vencida{vencidas.length > 1 ? "s" : ""} · {dinheiro(totalVencidas)}
+                    </span>
+                    <span className="block text-xs font-medium text-white/85 truncate">
+                      {vencidas.slice(0, 3).map(e => e.description).join(", ")}{vencidas.length > 3 ? "…" : ""}
+                    </span>
+                  </span>
+                  <ChevronRight size={20} className="shrink-0" />
+                </button>
+              )}
+
+              <h3 className="text-xs font-black uppercase tracking-[0.15em] text-slate-500 pt-3">Lançar despesa</h3>
+              <BotoesRapidos onRapido={setRapido}
+                onManual={() => { navigate({ despTab: "expenses" }); setAbrirNovaDespesa(true); }} />
+
               {/* ── Menu ─────────────────────────────────────────────────────── */}
               <h3 className="text-xs font-black uppercase tracking-[0.15em] text-slate-500 pt-5 pb-1">
                 O que você deseja fazer?
@@ -539,7 +559,7 @@ function Shell() {
                   eles deixavam metade do monitor vazia e jogavam Configurações
                   para fora da primeira dobra. */}
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                <MenuButton icon={BarChart3}     title="Visão Geral"       subtitle="Gráficos e estatísticas"
+                <MenuButton icon={BarChart3}     title="Visão Geral"       subtitle="Seus indicadores, no período que quiser"
                   onClick={() => handleTabChange("overview")}  colorClass="bg-blue-500" />
                 <MenuButton icon={ListOrdered}   title="Minhas Despesas"   subtitle="Lançamentos e vencimentos"
                   onClick={() => handleTabChange("expenses")}  colorClass="bg-emerald-500"
@@ -569,8 +589,7 @@ function Shell() {
                 initialView={expensesView}
                 openNewOnMount={abrirNovaDespesa}
                 initialFutureFilter={futuresFilter}
-                initialDateFrom={expensesDateRange?.from}
-                initialDateTo={expensesDateRange?.to}
+                onRapido={setRapido}
               />
             )}
             {activeTab === "incomes"   && <Incomes />}
@@ -580,6 +599,7 @@ function Shell() {
         </>
       </main>
 
+      {rapido && <LancamentoRapido entrada={rapido} onClose={() => setRapido(null)} />}
       <Toast />
     </div>
   );

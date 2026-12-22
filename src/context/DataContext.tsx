@@ -9,9 +9,11 @@ import {
   Budget, RecurringExpense, Income, IncomeType, RecurringIncome, RecurringSkip, ToastMessage, Note,
 } from "../types";
 import {
-  generateId, compressImage, isRecurringCovered, isRecurringIncomeCovered, recurringDueDate, buildSkipSet,
-  findRecurringDuplicates, sha256Hex, ocorrenciasNoMes, chaveOcorrencia, formatCurrency,
+  generateId, compressImage, isRecurringIncomeCovered, buildSkipSet,
+  findRecurringDuplicates, sha256Hex, ocorrenciasNoMes, chaveOcorrencia, chaveDaLinha, formatCurrency,
 } from "../lib/utils";
+import { materializar, ocorrenciasPrevistas, type Conta } from "../lib/vencimentos";
+import { avisarNoAparelho, renovarInscricao } from "../lib/pushCliente";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -39,7 +41,6 @@ interface DataContextValue {
   /** Nome de quem usa ESTE aparelho — carimbado em cada lançamento. */
   deviceUser:   string;
   setDeviceUser: (nome: string) => void;
-  notificationsEnabled: boolean;
   pendingCount: number;
   toasts:       ToastMessage[];
   /** Privacidade: esconde os valores em todas as telas. Só neste aparelho. */
@@ -56,6 +57,10 @@ interface DataContextValue {
 
   // Handlers
   saveExpense:      (expense: Expense, isEdit: boolean, toastMsg?: string) => void;
+  /** Grava um lote (parcelas, lançamento por voz/foto) num envio e aviso só. */
+  lancarDespesas:   (linhas: Expense[], recorrentes: RecurringExpense[], mensagem: string) => void;
+  /** Ignora UMA ocorrência de recorrência, sem desligar as próximas. */
+  pularOcorrencia:  (conta: Conta) => void;
   deleteItem:       (table: string, id: string) => Promise<unknown>;
   /** Exclui várias despesas com um aviso único e um "Desfazer" do lote todo. */
   excluirVarias:    (ids: string[]) => Promise<void>;
@@ -69,14 +74,14 @@ interface DataContextValue {
   saveCategory:     (cat: Category, isEdit: boolean) => void;
   saveResponsible:  (resp: Responsible, isEdit: boolean) => void;
   saveBudget:       (budget: Budget) => void;
-  saveRecurring:    (rec: RecurringExpense, isEdit: boolean) => void;
+  /** `jaLancada`: id da ocorrência que o chamador acabou de gravar. */
+  saveRecurring:    (rec: RecurringExpense, isEdit: boolean, jaLancada?: string) => void;
   saveIncome:       (inc: Income, isEdit: boolean) => void;
   saveIncomeType:   (it: IncomeType, isEdit: boolean) => void;
   saveRecurringIncome: (rec: RecurringIncome, isEdit: boolean) => void;
   saveNote:         (note: Note) => void;
   restoreBackup:    (raw: unknown) => number;
   readPhoto:        (file: File) => Promise<string>;
-  requestNotificationPermission: () => Promise<boolean>;
   addToast:         (type: ToastMessage["type"], message: string, action?: ToastMessage["action"]) => void;
   dismissToast:     (id: string) => void;
 }
@@ -194,7 +199,13 @@ function countPendingChanges(): number {
 const carimbar = <T extends object>(row: T, agora: string): T =>
   ({ ...row, updated_at: agora });
 
+// Conta as alterações locais. Uma busca que começou antes de uma alteração traz
+// um retrato velho do servidor: aplicá-lo fazia o lançamento recém-feito sumir da
+// tela (e o recém-excluído voltar) até a busca seguinte.
+let mutacoes = 0;
+
 function queuePending(data: SyncData) {
+  mutacoes++;
   const store = getPending();
   const agora = new Date().toISOString();
   for (const t of PAYLOAD_TABLES) {
@@ -273,9 +284,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // false when online but the API isn't reachable (e.g. deployed to a static
   // host with no backend) — the app then runs in local-only mode.
   const [serverReachable, setServerReachable] = useState(true);
-  const [notificationsEnabled, setNotificationsEnabled] = useState(
-    typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted",
-  );
   const [pendingCount, setPendingCount] = useState(0);
   const [needsAuth,    setNeedsAuth]    = useState(false);
   const [authEnabled,  setAuthEnabled]  = useState(() => !!getAuthToken());
@@ -294,9 +302,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // month rolls over (e.g. the app was left open / backgrounded across midnight).
   const recurringAppliedMonth       = useRef<string>("");
   const recurringIncomeAppliedMonth = useRef<string>("");
-  const notifiedRef           = useRef(false);
   const firstSocketConnect    = useRef(true);
-  const fetchDataRef          = useRef<() => void>(() => {});
+  const fetchDataRef          = useRef<(onSuccess?: () => void) => void>(() => {});
 
   // ── Toast ────────────────────────────────────────────────────────────────────
 
@@ -495,35 +502,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
     currentRecurring: RecurringExpense[],
     skipSet: Set<string>,
   ): Expense[] => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month1 = now.getMonth() + 1;
-    const monthKey = `${year}-${String(month1).padStart(2, "0")}`;
-    const generated: Expense[] = [];
-
-    for (const rec of currentRecurring) {
-      if (!rec.active) continue;
-      // Semanal pode cair várias vezes no mesmo mês; mensal/anual, no máximo uma.
-      for (const dueDate of ocorrenciasNoMes(rec, year, month1)) {
-        if (isRecurringCovered(currentExpenses, rec, dueDate, { skips: skipSet })) continue;
-        generated.push({
-          // Id determinístico (template + ocorrência) para dois aparelhos
-          // gerarem a mesma chave em vez de duplicar. A chave é o mês nas
-          // recorrências mensais/anuais — mantendo os ids já existentes — e a
-          // data inteira nas semanais.
-          id:             `rec_${rec.id}_${chaveOcorrencia(rec, dueDate)}`,
-          category_id:    rec.category_id,
-          description:    rec.description,
-          date:           format(now, "yyyy-MM-dd"),
-          due_date:       dueDate,
-          value:          rec.value,
-          responsible_id: rec.responsible_id,
-          paid:           0,
-          recurring_id:   rec.id,
-        });
-      }
-    }
-    return generated;
+    const hoje = format(new Date(), "yyyy-MM-dd");
+    const [ano, mes] = hoje.split("-").map(Number);
+    const fim = format(new Date(ano, mes, 0), "yyyy-MM-dd");
+    // Só o mês atual vira linha de verdade. Meses anteriores não lançados
+    // aparecem como vencidos em Vencimentos (ocorrenciasPrevistas), onde a
+    // pessoa paga ou ignora cada um — sem criar dívida antiga em massa.
+    return ocorrenciasPrevistas(currentExpenses, currentRecurring, skipSet, hoje, fim, `${hoje.slice(0, 7)}-01`)
+      .map(c => materializar(c));
   }, []);
 
   // ── Auto-apply recurring incomes for current month ───────────────────────────
@@ -538,7 +524,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const now = new Date();
     const year = now.getFullYear();
     const month1 = now.getMonth() + 1;
-    const monthKey = `${year}-${String(month1).padStart(2, "0")}`;
     const generated: Income[] = [];
 
     for (const tpl of currentTemplates) {
@@ -642,10 +627,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
       await flushPendingDeletes();
       await flushPending();
 
+      const versao = mutacoes;
       const res = await apiFetch("/api/data");
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
       setServerReachable(true);
+      // Algo mudou aqui enquanto a resposta vinha: ela está velha, busca outra.
+      if (versao !== mutacoes) { setTimeout(() => fetchDataRef.current(onSuccess), 400); return; }
 
       // Este backend empurra atualizações (Socket.IO) ou precisamos de polling?
       configureRealtime((data as { meta?: { realtime?: boolean } }).meta?.realtime !== false);
@@ -833,57 +821,19 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
   }, [flushPendingDeletes, flushPending, fetchData, addToast]);
 
-  // ── Browser notifications for upcoming/overdue expenses ──────────────────────
-
+  // ── Notificações ─────────────────────────────────────────────────────────────
+  // O aviso diário vem do servidor (Web Push) e chega com o app fechado. Aqui só
+  // mantemos a inscrição em dia; sem servidor de push, o próprio app avisa ao
+  // abrir, uma vez por dia, com o mesmo texto detalhado.
+  const avisoRef = useRef("");
   useEffect(() => {
-    if (notifiedRef.current || !expenses.length) return;
-    // Never auto-prompt: only notify when the user has already granted permission
-    // (requesting without a user gesture is blocked by Safari and others).
-    if (!("Notification" in window) || Notification.permission !== "granted") return;
-
-    notifiedRef.current = true;
-
-    // Local (não UTC): em UTC-3 o dia "virava" às 21h e contas do dia
-    // apareciam como vencidas antes da hora.
-    const today  = format(new Date(), "yyyy-MM-dd");
-    const in7    = format(new Date(Date.now() + 7 * 86_400_000), "yyyy-MM-dd");
-    const overdue  = expenses.filter(e => !e.paid && e.due_date < today).length;
-    const upcoming = expenses.filter(e => !e.paid && e.due_date >= today && e.due_date <= in7).length;
-
-    if (overdue === 0 && upcoming === 0) return;
-
-    const parts: string[] = [];
-    if (overdue  > 0) parts.push(`${overdue} vencida${overdue  > 1 ? "s" : ""}`);
-    if (upcoming > 0) parts.push(`${upcoming} vencem em até 7 dias`);
-
-    try {
-      new Notification("Despesas Integradas", {
-        body: parts.join(" · "),
-        icon: "/icons/icon-192.png",
-        badge: "/icons/icon-192.png",
-        tag:  "despesas-alerta",
-      });
-    } catch { /* ignore */ }
-  }, [expenses]);
-
-  // Requested from a user gesture (Settings button), as browsers require.
-  const requestNotificationPermission = useCallback(async (): Promise<boolean> => {
-    if (!("Notification" in window)) {
-      addToast("error", "Seu navegador não suporta notificações.");
-      return false;
-    }
-    let perm = Notification.permission;
-    if (perm === "default") perm = await Notification.requestPermission();
-    const granted = perm === "granted";
-    setNotificationsEnabled(granted);
-    if (granted) {
-      notifiedRef.current = false; // allow the next render to surface a summary
-      addToast("success", "Notificações ativadas!");
-    } else {
-      addToast("info", "Permissão de notificações não concedida.");
-    }
-    return granted;
-  }, [addToast]);
+    const chave = `${deviceUser}|${expenses.length > 0}|${serverReachable}`;
+    if (!expenses.length || needsAuth || avisoRef.current === chave) return;
+    avisoRef.current = chave;
+    const dados = { expenses, recurring, recurringSkips, responsibles };
+    renovarInscricao(deviceUser, apiFetch).then(ativa => { if (!ativa) avisarNoAparelho(dados, deviceUser); });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expenses, deviceUser, needsAuth, serverReachable]);
 
   // One-time migration of device-local notes (legacy "despesas_notes") to the
   // synced server store, so existing notes aren't lost.
@@ -1056,6 +1006,33 @@ export function DataProvider({ children }: { children: ReactNode }) {
     addToast("success", toastMsg ?? (isEdit ? "Despesa atualizada!" : "Despesa adicionada!"));
   }, [syncWithServer, addToast]);
 
+  const lancarDespesas = useCallback((linhas: Expense[], recorrentes: RecurringExpense[], mensagem: string) => {
+    if (!linhas.length) return;
+    const ids = new Set(linhas.map(l => l.id));
+    setExpenses(prev => {
+      const updated = [...prev.filter(e => !ids.has(e.id)), ...linhas];
+      lsSet("expenses", updated);
+      return updated;
+    });
+    if (recorrentes.length) {
+      const rids = new Set(recorrentes.map(x => x.id));
+      setRecurring(prev => {
+        const updated = [...prev.filter(x => !rids.has(x.id)), ...recorrentes];
+        lsSet("recurring", updated);
+        return updated;
+      });
+    }
+    syncWithServer(recorrentes.length ? { expenses: linhas, recurring: recorrentes } : { expenses: linhas });
+    if (mensagem) addToast("success", mensagem);
+  }, [syncWithServer, addToast]);
+
+  const pularOcorrencia = useCallback((conta: Conta) => {
+    const tpl = recurring.find(x => x.id === conta.recurring_id);
+    if (!tpl) return;
+    addRecurringSkip(tpl.id, chaveOcorrencia(tpl, conta.due_date));
+    addToast("success", "Esta ocorrência foi ignorada — as próximas continuam.");
+  }, [recurring, addRecurringSkip, addToast]);
+
   // Refs para o "Desfazer" do aviso de exclusão: `deleteItem` é declarado antes
   // de `saveIncome`, então a chamada passa por aqui em vez de por dependência.
   const saveExpenseRef = useRef<(e: Expense, isEdit: boolean, msg?: string) => void>(() => {});
@@ -1087,6 +1064,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setNotes(snap.notes);
     };
 
+    mutacoes++;
     // A row still waiting to be synced must leave the queue when deleted,
     // otherwise the next flush would resurrect it.
     const payloadKey = PAYLOAD_FOR_TABLE[table];
@@ -1104,7 +1082,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (target?.recurring_id && target.due_date) {
         const tpl = recurring.find(r => r.id === target.recurring_id);
         addRecurringSkip(target.recurring_id,
-          tpl ? chaveOcorrencia(tpl, target.due_date) : target.due_date.slice(0, 7));
+          tpl ? chaveDaLinha(target, tpl) : target.due_date.slice(0, 7));
       }
       setExpenses(p => { const u = p.filter(e => e.id !== id); lsSet("expenses", u); return u; });
     } else if (table === "categories") {
@@ -1294,7 +1272,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
     addToast("success", "Orçamento salvo!");
   }, [syncWithServer, addToast]);
 
-  const saveRecurring = useCallback((rec: RecurringExpense, isEdit: boolean) => {
+  const saveRecurring = useCallback((rec: RecurringExpense, isEdit: boolean, jaLancada?: string) => {
+    // Desligar a repetição não perdoa o que já venceu: as ocorrências em aberto
+    // que só existiam como previsão viram despesas reais antes de ela parar.
+    const antes = recurring.find(r => r.id === rec.id);
+    if (antes?.active && !rec.active) {
+      const hoje = format(new Date(), "yyyy-MM-dd");
+      const devidas = ocorrenciasPrevistas(expenses, [antes], buildSkipSet(recurringSkips), hoje, hoje)
+        .filter(c => c.id !== jaLancada).map(c => materializar(c));
+      if (devidas.length) lancarDespesas(devidas, [], "");
+    }
     setRecurring(prev => {
       const updated = isEdit
         ? prev.map(r => r.id === rec.id ? rec : r)
@@ -1304,7 +1291,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     });
     syncWithServer({ recurring: [rec] });
     addToast("success", isEdit ? "Recorrente atualizado!" : "Recorrente adicionado!");
-  }, [syncWithServer, addToast]);
+  }, [syncWithServer, addToast, recurring, expenses, recurringSkips, lancarDespesas]);
 
   const saveIncome = useCallback((inc: Income, isEdit: boolean) => {
     setIncomes(prev => {
@@ -1425,12 +1412,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
     incomes, incomeTypes, recurringIncomes, recurringSkips, notes,
     isOnline, isConnected, realtime, serverReachable, needsAuth, authEnabled,
     deviceUser, setDeviceUser,
-    notificationsEnabled, pendingCount, toasts,
+    pendingCount, toasts,
     valoresOcultos, alternarValores, moeda,
-    saveExpense, deleteItem, excluirVarias, togglePaid, marcarPagas, forceSync, signIn, signOut, saveProfile,
+    saveExpense, lancarDespesas, pularOcorrencia, deleteItem, excluirVarias, togglePaid, marcarPagas, forceSync, signIn, signOut, saveProfile,
     saveCategory, saveResponsible, saveBudget, saveRecurring,
     saveIncome, saveIncomeType, saveRecurringIncome, saveNote, restoreBackup,
-    readPhoto, requestNotificationPermission, addToast, dismissToast,
+    readPhoto, addToast, dismissToast,
   };
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;

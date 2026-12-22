@@ -4,187 +4,82 @@ import { ptBR } from "date-fns/locale";
 import { motion } from "motion/react";
 import {
   CheckCircle2, Clock, Plus, StickyNote, Edit2, Trash2, RefreshCw,
-  AlertTriangle, SlidersHorizontal,
+  AlertTriangle,
 } from "lucide-react";
 import { useData } from "../context/DataContext";
-import { cn, isRecurringCovered, recurringDueDate, buildSkipSet, ocorrenciasNoMes } from "../lib/utils";
+import { cn, buildSkipSet } from "../lib/utils";
+import { contasEmAberto, diasEntre, materializar, somarDias, type Conta } from "../lib/vencimentos";
 import { Expense } from "../types";
 import ExpenseModal from "./ExpenseModal";
 import ConfirmModal from "./ConfirmModal";
 
-type FutureEntry = Expense & { isVirtual?: boolean };
-type FutureFilter = "upcoming" | "pending" | "recurring";
+type FutureEntry = Conta;
+export type FiltroVencimentos = "tudo" | "overdue" | "upcoming" | "pending" | "recurring";
+
+const FILTROS: { id: FiltroVencimentos; rotulo: string }[] = [
+  { id: "tudo",      rotulo: "Tudo" },
+  { id: "overdue",   rotulo: "Vencidas" },
+  { id: "upcoming",  rotulo: "7 dias" },
+  { id: "pending",   rotulo: "Este mês" },
+  { id: "recurring", rotulo: "Recorrentes" },
+];
 
 interface Props {
-  filter?: FutureFilter;
+  filter?: FiltroVencimentos;
 }
 
 export default function FutureExpenses({ filter }: Props) {
-  const { expenses, categories, responsibles, recurring, recurringSkips, togglePaid, deleteItem, saveExpense, saveRecurring, moeda } = useData();
-  const skipSet = buildSkipSet(recurringSkips);
-  const [showModal,        setShowModal]        = useState(false);
-  const [editingExp,       setEditingExp]       = useState<Expense | null>(null);
-  const [confirmId,        setConfirmId]        = useState<string | null>(null);
-  const [virtualDefaults,  setVirtualDefaults]  = useState<Partial<Expense> | null>(null);
-  const [virtualConfirmId, setVirtualConfirmId] = useState<string | null>(null);
+  const {
+    expenses, categories, responsibles, recurring, recurringSkips,
+    togglePaid, deleteItem, lancarDespesas, pularOcorrencia, moeda,
+  } = useData();
+  const [showModal,       setShowModal]       = useState(false);
+  const [editingExp,      setEditingExp]      = useState<Expense | null>(null);
+  const [confirmId,       setConfirmId]       = useState<string | null>(null);
+  const [virtualDefaults, setVirtualDefaults] = useState<Partial<Expense> | null>(null);
+  const [virtualConfirm,  setVirtualConfirm]  = useState<Conta | null>(null);
+  const [filtro,          setFiltro]          = useState<FiltroVencimentos>(filter ?? "tudo");
+  const [mesesAFrente,    setMesesAFrente]    = useState(1);
 
   useEffect(() => { window.scrollTo(0, 0); }, []);
 
-  const today = startOfToday();
+  const today    = startOfToday();
   const todayStr = format(today, "yyyy-MM-dd");
-  const in7days = format(new Date(today.getTime() + 7 * 86_400_000), "yyyy-MM-dd");
-  const currentMonthStr = format(today, "yyyy-MM");
-  const nextMonthStr = format(new Date(today.getFullYear(), today.getMonth() + 1, 1), "yyyy-MM");
+  const fimDoMes = (n: number) => format(new Date(today.getFullYear(), today.getMonth() + n + 1, 0), "yyyy-MM-dd");
+  const in7days  = somarDias(todayStr, 7);
+  const ate      = fimDoMes(mesesAFrente);
 
-  // ── Overdue: unpaid real expenses + virtual recurring past their due date ─────
-  const overdue = useMemo(() => {
-    const real: FutureEntry[] = expenses
-      .filter(e => {
-        try { return !e.paid && e.due_date < todayStr; }
-        catch { return false; }
-      });
-
-    // Virtual recurring entries that are past due (look back up to 3 months)
-    const virtualOverdue: FutureEntry[] = [];
-    for (const rec of recurring.filter(r => r.active)) {
-      for (let monthOffset = -3; monthOffset <= 0; monthOffset++) {
-        const base = new Date(today.getFullYear(), today.getMonth() + monthOffset, 1);
-        // Uma regra semanal cai várias vezes no mesmo mês; mensal/anual, uma só.
-        for (const dueDate of ocorrenciasNoMes(rec, base.getFullYear(), base.getMonth() + 1)) {
-        if (dueDate >= todayStr) continue; // not overdue yet
-        // Skip if a real expense already covers this slot, or it was deleted
-        if (isRecurringCovered(expenses, rec, dueDate, { skips: skipSet })) continue;
-        virtualOverdue.push({
-          id:             `virtual-${rec.id}-${dueDate}`,
-          category_id:    rec.category_id,
-          description:    rec.description,
-          date:           todayStr,
-          due_date:       dueDate,
-          value:          rec.value,
-          responsible_id: rec.responsible_id,
-          paid:           0,
-          recurring_id:   rec.id,
-          isVirtual:      true,
-        } as FutureEntry);
-        }
-      }
-    }
-
-    return [...real, ...virtualOverdue]
-      .sort((a, b) => b.due_date.localeCompare(a.due_date)); // most recent overdue first
-  }, [expenses, recurring, recurringSkips, today, todayStr]);
-
-  const overdueTotal = useMemo(
-    () => overdue.reduce((s, e) => s + e.value, 0),
-    [overdue],
+  // Vencidas e a vencer saem da mesma regra (lib/vencimentos.ts), a mesma do
+  // resumo do início e das notificações.
+  const contas = useMemo(
+    () => contasEmAberto(expenses, recurring, buildSkipSet(recurringSkips), todayStr, ate),
+    [expenses, recurring, recurringSkips, todayStr, ate],
   );
+  const recorrente = (e: Conta) => e.isVirtual || !!e.recurring_id;
 
-  // ── Future: unpaid expenses from today onwards (current + next month) ─────────
-  const grouped = useMemo(() => {
-    const future: FutureEntry[] = expenses
-      .filter(e => {
-        try {
-          const mo = e.due_date.slice(0, 7);
-          return !e.paid && e.due_date >= todayStr && (mo === currentMonthStr || mo === nextMonthStr);
-        }
-        catch { return false; }
-      })
-      .map(e => ({ ...e }));
+  // As vencidas aparecem em TODOS os filtros (só "Recorrentes" as restringe).
+  // Antes, quem abria por "Vence em breve" via a conta sumir no dia seguinte ao
+  // vencimento — o filtro escondia justamente o que ficou para trás.
+  const filteredOverdue = contas.filter(e => e.due_date < todayStr && (filtro !== "recurring" || recorrente(e)));
+  const futuras = contas.filter(e => e.due_date >= todayStr && (
+    filtro === "overdue"   ? false :
+    filtro === "upcoming"  ? e.due_date <= in7days :
+    filtro === "pending"   ? e.due_date <= fimDoMes(0) :
+    filtro === "recurring" ? recorrente(e) : true));
 
-    // Add virtual recurring entries for current and next month only
-    for (const rec of recurring.filter(r => r.active)) {
-      for (let monthOffset = 0; monthOffset <= 1; monthOffset++) {
-        const base = new Date(today.getFullYear(), today.getMonth() + monthOffset, 1);
-        for (const dueDate of ocorrenciasNoMes(rec, base.getFullYear(), base.getMonth() + 1)) {
-        if (dueDate < todayStr) continue;
-        // Skip if a real expense (paid OR unpaid) already covers this month, or
-        // it was deleted. A paid occurrence must count as covered — otherwise
-        // the virtual row reappears after payment and invites duplicate saves.
-        if (!isRecurringCovered(expenses, rec, dueDate, { skips: skipSet })) {
-          future.push({
-            id:             `virtual-${rec.id}-${dueDate}`,
-            category_id:    rec.category_id,
-            description:    rec.description,
-            date:           todayStr,
-            due_date:       dueDate,
-            value:          rec.value,
-            responsible_id: rec.responsible_id,
-            paid:           0,
-            recurring_id:   rec.id,
-            isVirtual:      true,
-          } as FutureEntry);
-        }
-        }
-      }
-    }
+  const filteredGrouped: Record<string, Conta[]> = {};
+  for (const e of futuras) (filteredGrouped[e.due_date.slice(0, 7)] ??= []).push(e);
 
-    future.sort((a, b) => a.due_date.localeCompare(b.due_date));
-
-    const groups: Record<string, FutureEntry[]> = {};
-    for (const e of future) {
-      const month = e.due_date.slice(0, 7);
-      if (!groups[month]) groups[month] = [];
-      groups[month].push(e);
-    }
-    return groups;
-  }, [expenses, recurring, recurringSkips, today, todayStr, currentMonthStr, nextMonthStr]);
-
-  // ── Apply filter ──────────────────────────────────────────────────────────────
-  const filteredOverdue = useMemo<FutureEntry[]>(() => {
-    if (!filter) return overdue;
-    if (filter === "upcoming") return [];
-    if (filter === "pending")  return overdue;
-    if (filter === "recurring") return overdue.filter(e => e.isVirtual || !!e.recurring_id);
-    return overdue;
-  }, [overdue, filter]);
-
-  const filteredGrouped = useMemo<Record<string, FutureEntry[]>>(() => {
-    if (!filter) return grouped;
-
-    const allEntries = (Object.values(grouped) as FutureEntry[][]).flat();
-    let filtered: FutureEntry[];
-
-    if (filter === "upcoming") {
-      filtered = allEntries.filter(e => e.due_date <= in7days);
-    } else if (filter === "pending") {
-      filtered = allEntries.filter(e => e.due_date.slice(0, 7) === currentMonthStr);
-    } else if (filter === "recurring") {
-      filtered = allEntries.filter(e => e.isVirtual || !!e.recurring_id);
-    } else {
-      filtered = allEntries;
-    }
-
-    const newGroups: Record<string, FutureEntry[]> = {};
-    for (const e of filtered) {
-      const month = e.due_date.slice(0, 7);
-      if (!newGroups[month]) newGroups[month] = [];
-      newGroups[month].push(e);
-    }
-    return newGroups;
-  }, [grouped, filter, in7days, currentMonthStr]);
-
-  const totalFuture = useMemo(
-    () => (Object.values(filteredGrouped) as FutureEntry[][]).flat().reduce((s: number, e: FutureEntry) => s + e.value, 0),
-    [filteredGrouped],
-  );
-
-  const monthCount = Object.keys(filteredGrouped).length;
-  const expCount   = (Object.values(filteredGrouped) as Expense[][]).flat().length;
-
+  const soma         = (l: Conta[]) => l.reduce((s, e) => s + e.value, 0);
+  const monthCount   = Object.keys(filteredGrouped).length;
   const confirmLabel = expenses.find(e => e.id === confirmId)?.description ?? "";
-
-  const virtualConfirmLabel = useMemo(() => {
-    if (!virtualConfirmId) return "";
-    const recId = virtualConfirmId.replace(/^virtual-/, "").replace(/-\d{4}-\d{2}-\d{2}$/, "");
-    return recurring.find(r => r.id === recId)?.description ?? "";
-  }, [virtualConfirmId, recurring]);
 
   // ── Shared expense row renderer ───────────────────────────────────────────────
   const renderExpenseRow = (e: FutureEntry, isOverdueSection = false) => {
     const cat       = categories.find(c => c.id === e.category_id);
     const resp      = responsibles.find(r => r.id === e.responsible_id);
     const dueDate   = parseISO(e.due_date);
-    const daysUntil = Math.ceil((dueDate.getTime() - today.getTime()) / 86_400_000);
+    const daysUntil = diasEntre(todayStr, e.due_date);
     const daysLate  = Math.abs(daysUntil);
 
     // Future urgency
@@ -215,7 +110,12 @@ export default function FutureExpenses({ filter }: Props) {
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
             <p className="text-sm font-bold text-slate-900 truncate">{e.description}</p>
-            {e.isVirtual && (
+            {!!e.installment_total && e.installment_total > 1 && (
+              <span className="shrink-0 text-[10px] font-bold text-indigo-600 bg-indigo-100 px-1.5 py-0.5 rounded-full">
+                {e.installment_no}/{e.installment_total}
+              </span>
+            )}
+            {recorrente(e) && (
               <span className="shrink-0 flex items-center gap-0.5 text-[9px] font-bold text-violet-500 bg-violet-100 px-1.5 py-0.5 rounded-full uppercase tracking-widest">
                 <RefreshCw size={8} />
                 REC
@@ -264,20 +164,8 @@ export default function FutureExpenses({ filter }: Props) {
             <button
               onClick={() => {
                 if (e.isVirtual) {
-                  // Deterministic id (template + month): tapping again replaces
-                  // the same row instead of creating a duplicate.
-                  const realId = `rec_${e.recurring_id}_${e.due_date.slice(0, 7)}`;
-                  saveExpense({
-                    id: realId,
-                    category_id: e.category_id,
-                    description: e.description,
-                    date: todayStr,
-                    due_date: e.due_date,
-                    value: e.value,
-                    responsible_id: e.responsible_id,
-                    paid: 1,
-                    recurring_id: e.recurring_id,
-                  }, expenses.some(x => x.id === realId), "Pagamento registrado!");
+                  // A linha prevista já traz o id determinístico da ocorrência.
+                  lancarDespesas([materializar(e, { paid: 1 })], [], "Pagamento registrado!");
                 } else {
                   togglePaid(e.id);
                 }
@@ -291,6 +179,7 @@ export default function FutureExpenses({ filter }: Props) {
               onClick={() => {
                 if (e.isVirtual) {
                   setVirtualDefaults({
+                    id: e.id,
                     category_id: e.category_id,
                     description: e.description,
                     due_date: e.due_date,
@@ -308,9 +197,9 @@ export default function FutureExpenses({ filter }: Props) {
               <Edit2 size={15} />
             </button>
             <button
-              onClick={() => e.isVirtual ? setVirtualConfirmId(e.id) : setConfirmId(e.id)}
+              onClick={() => e.isVirtual ? setVirtualConfirm(e) : setConfirmId(e.id)}
               className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-              title="Excluir"
+              title={e.isVirtual ? "Ignorar esta" : "Excluir"}
             >
               <Trash2 size={15} />
             </button>
@@ -326,38 +215,29 @@ export default function FutureExpenses({ filter }: Props) {
       initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}
       className="space-y-5 pb-20"
     >
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-bold uppercase tracking-widest text-slate-400">Despesas Futuras</h2>
+      {/* Filtro sempre visível: antes ele vinha da tela inicial e não havia como
+          sair dele aqui dentro. */}
+      <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+        {FILTROS.map(f => (
+          <button key={f.id} onClick={() => setFiltro(f.id)} aria-pressed={filtro === f.id}
+            className={cn("shrink-0 px-3.5 py-2 rounded-full text-xs font-bold border transition-colors",
+              filtro === f.id ? "bg-violet-600 text-white border-violet-600" : "bg-white text-slate-600 border-slate-200")}>
+            {f.rotulo}
+          </button>
+        ))}
       </div>
 
-      {/* Filter banner */}
-      {filter && (
-        <div className={cn(
-          "flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold uppercase tracking-widest border",
-          filter === "upcoming"  && "bg-amber-50 text-amber-700 border-amber-200",
-          filter === "pending"   && "bg-red-50 text-red-700 border-red-200",
-          filter === "recurring" && "bg-violet-50 text-violet-700 border-violet-200",
-        )}>
-          <SlidersHorizontal size={12} />
-          {filter === "upcoming"  && "Vence em breve — próximos 7 dias"}
-          {filter === "pending"   && "Pendentes — não pagos"}
-          {filter === "recurring" && "Recorrentes"}
-        </div>
-      )}
-
       {/* Summary cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-        <div className="card p-4 col-span-2 sm:col-span-1">
-          <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-1">Total Previsto</p>
-          <p className="text-xl font-black tracking-tight text-red-500">R$ {moeda(totalFuture)}</p>
+      <div className="grid grid-cols-2 gap-3">
+        <div className={cn("card p-4", filteredOverdue.length > 0 && "border-red-200 bg-red-50/50")}>
+          <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-1">Vencidas · {filteredOverdue.length}</p>
+          <p className={cn("text-lg min-[400px]:text-xl font-black tracking-tight", filteredOverdue.length ? "text-red-600" : "text-slate-800")}>
+            R$ {moeda(soma(filteredOverdue))}
+          </p>
         </div>
         <div className="card p-4">
-          <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-1">Despesas</p>
-          <p className="text-xl font-black tracking-tight text-slate-800">{expCount}</p>
-        </div>
-        <div className="card p-4">
-          <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-1">Meses</p>
-          <p className="text-xl font-black tracking-tight text-slate-800">{monthCount}</p>
+          <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-1">A vencer · {futuras.length}</p>
+          <p className="text-lg min-[400px]:text-xl font-black tracking-tight text-slate-800">R$ {moeda(soma(futuras))}</p>
         </div>
       </div>
 
@@ -366,10 +246,10 @@ export default function FutureExpenses({ filter }: Props) {
         <div className="card p-12 text-center">
           <CheckCircle2 size={44} className="text-emerald-400 mx-auto mb-3" />
           <p className="text-slate-500 font-bold text-sm">
-            {filter ? "Nenhuma despesa neste filtro." : "Nenhuma despesa pendente!"}
+            {filtro !== "tudo" ? "Nenhuma despesa neste filtro." : "Nenhuma despesa pendente!"}
           </p>
           <p className="text-slate-400 text-xs mt-1">
-            {filter ? "Tente outro filtro ou volte ao menu." : "Você está em dia com tudo."}
+            {filtro !== "tudo" ? "Escolha outro filtro acima." : "Você está em dia com tudo."}
           </p>
         </div>
       ) : (
@@ -420,13 +300,12 @@ export default function FutureExpenses({ filter }: Props) {
         </>
       )}
 
-      {/* FAB */}
-      <button
-        onClick={() => setShowModal(true)}
-        className="fixed bottom-6 right-6 bg-emerald-600 text-white p-4 rounded-full shadow-xl shadow-emerald-500/30 hover:bg-emerald-700 active:scale-95 transition-all z-40"
-      >
-        <Plus size={24} />
-      </button>
+      {(filtro === "tudo" || filtro === "recurring") && mesesAFrente < 12 && (
+        <button onClick={() => setMesesAFrente(12)} className="btn-secondary w-full">
+          Ver os próximos 12 meses
+        </button>
+      )}
+
 
       <ExpenseModal
         open={showModal || !!editingExp || !!virtualDefaults}
@@ -446,17 +325,12 @@ export default function FutureExpenses({ filter }: Props) {
       />
 
       <ConfirmModal
-        open={!!virtualConfirmId}
-        message={`Desativar a recorrente "${virtualConfirmLabel}"? Ela não será mais gerada nos próximos meses.`}
-        onConfirm={() => {
-          if (virtualConfirmId) {
-            const recId = virtualConfirmId.replace(/^virtual-/, "").replace(/-\d{4}-\d{2}-\d{2}$/, "");
-            const rec = recurring.find(r => r.id === recId);
-            if (rec) saveRecurring({ ...rec, active: 0 }, true);
-          }
-          setVirtualConfirmId(null);
-        }}
-        onCancel={() => setVirtualConfirmId(null)}
+        open={!!virtualConfirm}
+        title="Ignorar esta ocorrência"
+        confirmLabel="Ignorar"
+        message={`Tirar "${virtualConfirm?.description}" de ${virtualConfirm?.due_date.split("-").reverse().join("/")} da lista? As próximas continuam. Para parar de repetir, edite e desligue "Repetir automaticamente".`}
+        onConfirm={() => { if (virtualConfirm) pularOcorrencia(virtualConfirm); setVirtualConfirm(null); }}
+        onCancel={() => setVirtualConfirm(null)}
       />
     </motion.div>
   );

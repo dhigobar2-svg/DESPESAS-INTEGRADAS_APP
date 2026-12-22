@@ -4,13 +4,14 @@ import { ptBR } from "date-fns/locale";
 import { motion } from "motion/react";
 import {
   User, Tag, Users, Camera, Trash2, Edit2, Check, X,
-  DollarSign, Plus, TrendingUp, Bell, BellOff, Copy,
+  DollarSign, Plus, TrendingUp, Copy,
   DatabaseBackup, Download, Upload, Lock, UserCheck, History,
 } from "lucide-react";
 import { useData, apiFetch } from "../context/DataContext";
 import { generateId, cn, formatCurrency, parseCurrency } from "../lib/utils";
 import { Category, Responsible, Budget, IncomeType } from "../types";
 import ConfirmModal from "./ConfirmModal";
+import NotificacoesConfig from "./NotificacoesConfig";
 
 type DeleteTarget = { table: string; id: string; label: string } | null;
 
@@ -20,7 +21,7 @@ export default function Settings() {
     expenses, recurring, incomes, recurringIncomes, recurringSkips, notes,
     saveProfile, saveCategory, saveResponsible, saveBudget, saveIncomeType,
     deleteItem, readPhoto, addToast, restoreBackup,
-    notificationsEnabled, requestNotificationPermission, authEnabled, signOut,
+    authEnabled, signOut,
     deviceUser, setDeviceUser,
   } = useData();
 
@@ -346,29 +347,7 @@ export default function Settings() {
         </div>
       </section>
 
-      {/* ── Notifications ─────────────────────────────────────────────────────── */}
-      <section className="card p-6">
-        <h3 className="section-title"><Bell size={16} /> Notificações</h3>
-        <div className="flex items-center justify-between gap-4">
-          <p className="text-sm text-slate-500">
-            {notificationsEnabled
-              ? "Ativadas — você receberá um aviso de despesas vencidas ou a vencer."
-              : "Receba um aviso no navegador sobre despesas vencidas ou a vencer."}
-          </p>
-          {notificationsEnabled ? (
-            <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-600 shrink-0">
-              <Bell size={14} /> Ativadas
-            </span>
-          ) : (
-            <button
-              onClick={() => requestNotificationPermission()}
-              className="btn-primary py-2 px-4 flex items-center gap-1.5 shrink-0"
-            >
-              <BellOff size={14} /> Ativar
-            </button>
-          )}
-        </div>
-      </section>
+      <NotificacoesConfig />
 
       {/* ── Quem usa este aparelho ────────────────────────────────────────────── */}
       <section className="card p-6">

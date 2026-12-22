@@ -10,6 +10,8 @@ import { getDatabase } from "@netlify/database";
 import { getStore } from "@netlify/blobs";
 import { STORE_BACKUPS, montarBackup } from "./backup-diario.mts";
 import { SCHEMA } from "../database/schema.mjs";
+import { rotaPush } from "../../src/server/push.ts";
+import { repoPostgres } from "../../src/server/push-postgres.ts";
 
 // Interface mínima de `pg` que usamos. Declarada aqui (em vez de importar os
 // tipos do driver) para o roteamento poder ser testado com qualquer Postgres.
@@ -402,6 +404,12 @@ export async function handleRequest(p: DbPool, req: Request): Promise<Response> 
     if (req.method === "POST" && path === "/sync") return await postSync(p, req);
     if (req.method === "GET"  && path === "/backups") return await listarBackups();
     if (req.method === "POST" && path === "/backups") return await backupAgora(p);
+
+    if (path.startsWith("/push/")) {
+      const corpo = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+      const r = await rotaPush(repoPostgres(p), req.method, path.slice(6), corpo);
+      return json(r.corpo, r.status);
+    }
 
     const bkp = path.match(/^\/backups\/(.+)$/);
     if (req.method === "GET" && bkp) return await baixarBackup(decodeURIComponent(bkp[1]));

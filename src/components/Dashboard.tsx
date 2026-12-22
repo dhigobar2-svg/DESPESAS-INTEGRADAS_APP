@@ -1,446 +1,445 @@
 import React, { useMemo, useState } from "react";
+import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, Cell, ResponsiveContainer, LabelList } from "recharts";
+import { format } from "date-fns";
 import {
-  BarChart, Bar, XAxis, YAxis, Tooltip, Legend, Cell,
-  ResponsiveContainer, LabelList,
-} from "recharts";
-import {
-  format, startOfMonth, endOfMonth, startOfQuarter, endOfQuarter,
-  startOfYear, endOfYear, subMonths, subQuarters, subYears,
-  addMonths, addQuarters, addYears, isWithinInterval, parseISO, getQuarter,
-} from "date-fns";
-import { ptBR } from "date-fns/locale";
-import {
-  ChevronLeft, ChevronRight, Plus, TrendingUp, TrendingDown,
-  ArrowUpRight, ArrowDownRight, Minus, AlertCircle, CheckCircle2,
+  ChevronLeft, ChevronRight, Plus, ArrowUpRight, ArrowDownRight, Minus, AlertCircle, CheckCircle2, SlidersHorizontal,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useData } from "../context/DataContext";
-import { cn } from "../lib/utils";
+import { buildSkipSet, cn, rotuloMes } from "../lib/utils";
+import { contasEmAberto, diasEntre, ocorrenciasPrevistas, somarDias, type Conta } from "../lib/vencimentos";
+import {
+  CARTOES, SECOES, faixas, normalizarPainel, periodo, periodoAnterior,
+  type CartaoId, type Modo, type Painel, type Periodo, type SecaoId,
+} from "../lib/painel";
 import ExpenseModal from "./ExpenseModal";
 import FilterBar from "./FilterBar";
+import PersonalizarPainel from "./PersonalizarPainel";
 
-type PeriodMode = "month" | "quarter" | "year" | "all";
+const MODOS: [Modo, string][] = [["month", "Mês"], ["quarter", "Trim."], ["year", "Ano"], ["all", "Tudo"], ["custom", "Período"]];
+const CHAVE = "painel_v1";
+// Par validado para daltonismo e contraste (≥ 3:1) sobre o cartão branco.
+const COR_ENTRADA = "#0d9488", COR_SAIDA = "#e5484d", COR_UNICA = "#6366f1";
 
-const MODE_LABEL: Record<PeriodMode, string> = {
-  month: "Mês", quarter: "Trimestre", year: "Ano", all: "Geral",
-};
+const soma = (l: { value: number }[]) => l.reduce((s, x) => s + x.value, 0);
+const na   = (d: string | undefined, p: Periodo) => !!d && d >= p.de && d <= p.ate;
+const pct  = (a: number, b: number): number | null => b > 0 ? ((a - b) / b) * 100 : null;
+const br   = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 
-interface Range { start: Date; end: Date; label: string; }
-
-function getPeriod(mode: PeriodMode, anchor: Date): Range {
-  switch (mode) {
-    case "month":   return { start: startOfMonth(anchor),   end: endOfMonth(anchor),   label: format(anchor, "MMMM yyyy", { locale: ptBR }) };
-    case "quarter": return { start: startOfQuarter(anchor), end: endOfQuarter(anchor), label: `${getQuarter(anchor)}º trimestre ${format(anchor, "yyyy")}` };
-    case "year":    return { start: startOfYear(anchor),    end: endOfYear(anchor),    label: format(anchor, "yyyy") };
-    case "all":     return { start: new Date(2000, 0, 1),   end: endOfMonth(new Date()), label: "Acumulado geral" };
-  }
-}
-
-function shift(mode: PeriodMode, anchor: Date, dir: number): Date {
-  switch (mode) {
-    case "month":   return dir < 0 ? subMonths(anchor, 1)   : addMonths(anchor, 1);
-    case "quarter": return dir < 0 ? subQuarters(anchor, 1) : addQuarters(anchor, 1);
-    case "year":    return dir < 0 ? subYears(anchor, 1)    : addYears(anchor, 1);
-    case "all":     return anchor;
-  }
-}
-
-function inRange(dateStr: string, r: Range): boolean {
-  try { return isWithinInterval(parseISO(dateStr), { start: r.start, end: r.end }); }
-  catch { return false; }
-}
-
-// Δ% with sign, null when there's no comparison base
-function pct(curr: number, prev: number): number | null {
-  if (prev <= 0) return null;
-  return ((curr - prev) / prev) * 100;
+function Secao({ id, children, nota }: { id: SecaoId; children: React.ReactNode; nota?: string }) {
+  return (
+    <section className="card p-5">
+      <h3 className="text-sm font-black text-slate-800">{SECOES[id]}</h3>
+      {nota && <p className="text-xs text-slate-500 mt-0.5">{nota}</p>}
+      <div className="mt-4">{children}</div>
+    </section>
+  );
 }
 
 export default function Dashboard() {
-  const { expenses, categories, responsibles, budgets, incomes, moeda } = useData();
+  const { expenses, categories, responsibles, budgets, incomes, recurring, recurringSkips, moeda } = useData();
+  const hoje = format(new Date(), "yyyy-MM-dd");
 
-  const [mode,        setMode]        = useState<PeriodMode>("month");
-  const [anchor,      setAnchor]      = useState(new Date());
-  // Filtros de múltipla escolha: lista vazia = todos.
-  const [filterCat,   setFilterCat]   = useState<string[]>([]);
-  const [filterResp,  setFilterResp]  = useState<string[]>([]);
-  const [showModal,   setShowModal]   = useState(false);
+  const [painel, setPainelState] = useState<Painel>(() => {
+    try { return normalizarPainel(JSON.parse(localStorage.getItem(CHAVE) ?? "null"), hoje); }
+    catch { return normalizarPainel(null, hoje); }
+  });
+  const setPainel = (p: Painel) => {
+    setPainelState(p);
+    try { localStorage.setItem(CHAVE, JSON.stringify(p)); } catch { /* quota */ }
+  };
+  const { modo } = painel;
+  const [anchor,       setAnchor]       = useState(new Date());
+  const [filterCat,    setFilterCat]    = useState<string[]>([]);
+  const [filterResp,   setFilterResp]   = useState<string[]>([]);
+  const [showModal,    setShowModal]    = useState(false);
+  const [personalizar, setPersonalizar] = useState(false);
 
-  const period     = useMemo(() => getPeriod(mode, anchor), [mode, anchor]);
-  const prevPeriod = useMemo(() => mode === "all" ? null : getPeriod(mode, shift(mode, anchor, -1)), [mode, anchor]);
-
-  // ── Filtered sums ───────────────────────────────────────────────────────────
-  const expFilter = (e: typeof expenses[number]) =>
-    (!filterCat.length  || filterCat.includes(e.category_id)) &&
-    (!filterResp.length || filterResp.includes(e.responsible_id));
-  const incFilter = (i: typeof incomes[number]) =>
-    (!filterResp.length || filterResp.includes(i.responsible_id ?? ""));
-
-  const sumExp = (r: Range) => expenses.filter(e => expFilter(e) && inRange(e.due_date, r)).reduce((s, e) => s + e.value, 0);
-  const sumInc = (r: Range) => incomes.filter(i => incFilter(i)  && inRange(i.date, r)).reduce((s, i) => s + i.value, 0);
-
-  const stats = useMemo(() => {
-    const periodExp = expenses.filter(e => expFilter(e) && inRange(e.due_date, period));
-    const saidas    = periodExp.reduce((s, e) => s + e.value, 0);
-    const entradas  = sumInc(period);
-    const pago      = periodExp.filter(e => e.paid).reduce((s, e) => s + e.value, 0);
-    const pendente  = saidas - pago;
-    const saldo     = entradas - saidas;
-    const comprometimento = entradas > 0 ? (saidas / entradas) * 100 : 0;
-
-    const prevSaidas   = prevPeriod ? sumExp(prevPeriod) : 0;
-    const prevEntradas = prevPeriod ? sumInc(prevPeriod) : 0;
-    const prevSaldo    = prevEntradas - prevSaidas;
-
-    const byCat = categories.map(c => ({
-      name:  c.name,
-      value: periodExp.filter(e => e.category_id === c.id).reduce((s, e) => s + e.value, 0),
-      color: c.color,
-    })).filter(d => d.value > 0).sort((a, b) => b.value - a.value);
-
-    const byResp = responsibles.map(r => ({
-      name:  r.name,
-      value: periodExp.filter(e => e.responsible_id === r.id).reduce((s, e) => s + e.value, 0),
-    })).filter(d => d.value > 0).sort((a, b) => b.value - a.value);
-
-    return {
-      saidas, entradas, pago, pendente, saldo, comprometimento,
-      prevSaidas, prevEntradas, prevSaldo, byCat, byResp, count: periodExp.length,
-    };
-  }, [expenses, incomes, categories, responsibles, period, prevPeriod, filterCat, filterResp]);
-
-  // ── Trend buckets (adaptive to mode) ──────────────────────────────────────────
-  const trend = useMemo(() => {
-    const buckets: Range[] = [];
-    if (mode === "month") {
-      for (let i = 5; i >= 0; i--) { const d = subMonths(anchor, i); buckets.push({ start: startOfMonth(d), end: endOfMonth(d), label: format(d, "MMM/yy", { locale: ptBR }) }); }
-    } else if (mode === "quarter") {
-      for (let i = 3; i >= 0; i--) { const d = subQuarters(anchor, i); buckets.push({ start: startOfQuarter(d), end: endOfQuarter(d), label: `T${getQuarter(d)}/${format(d, "yy")}` }); }
-    } else if (mode === "year") {
-      for (let m = 0; m < 12; m++) { const d = new Date(anchor.getFullYear(), m, 1); buckets.push({ start: startOfMonth(d), end: endOfMonth(d), label: format(d, "MMM", { locale: ptBR }) }); }
-    } else {
-      const years = [
-        ...expenses.map(e => e.due_date?.slice(0, 4)),
-        ...incomes.map(i => i.date?.slice(0, 4)),
-      ].filter(Boolean) as string[];
-      const minY = years.length ? Math.min(...years.map(Number)) : new Date().getFullYear();
-      const maxY = new Date().getFullYear();
-      for (let y = minY; y <= maxY; y++) { const d = new Date(y, 0, 1); buckets.push({ start: startOfYear(d), end: endOfYear(d), label: String(y) }); }
+  const p        = useMemo(() => periodo(modo, anchor, painel.de, painel.ate), [modo, anchor, painel.de, painel.ate]);
+  const anterior = useMemo(() => periodoAnterior(modo, anchor, p), [modo, anchor, p]);
+  const mover = (d: number) => {
+    if (modo === "custom") {
+      const n = (diasEntre(p.de, p.ate) + 1) * d;
+      setPainel({ ...painel, de: somarDias(p.de, n), ate: somarDias(p.ate, n) });
+      return;
     }
-    return buckets.map(b => ({ name: b.label, Entradas: sumInc(b), Saídas: sumExp(b) }));
-  }, [mode, anchor, expenses, incomes, filterCat, filterResp]);
-
-  // ── Budgets (month mode only) ─────────────────────────────────────────────────
-  const monthBudgets = useMemo(() => {
-    if (mode !== "month") return [];
-    const monthKey = format(anchor, "yyyy-MM");
-    return budgets.filter(b => b.month === monthKey).map(b => {
-      const cat   = categories.find(c => c.id === b.category_id);
-      const spent = stats.byCat.find(d => d.name === cat?.name)?.value
-        ?? expenses.filter(e => e.category_id === b.category_id && inRange(e.due_date, period)).reduce((s, e) => s + e.value, 0);
-      const p = b.limit_value > 0 ? (spent / b.limit_value) * 100 : 0;
-      return { ...b, catName: cat?.name ?? "—", catColor: cat?.color ?? "#94a3b8", spent, pct: p };
-    }).sort((a, b) => b.pct - a.pct);
-  }, [mode, anchor, budgets, categories, stats.byCat, expenses, period]);
-
-  // ── Insights ──────────────────────────────────────────────────────────────────
-  const insights = useMemo(() => {
-    const out: { tone: "good" | "bad" | "warn"; text: string }[] = [];
-    const dExp = pct(stats.saidas, stats.prevSaidas);
-
-    if (stats.entradas > 0 || stats.saidas > 0) {
-      out.push(stats.saldo >= 0
-        ? { tone: "good", text: `Saldo positivo de R$ ${moeda(stats.saldo)} no período.` }
-        : { tone: "bad",  text: `Saldo negativo de R$ ${moeda(Math.abs(stats.saldo))} — gastos acima das entradas.` });
-    }
-    if (dExp !== null && Math.abs(dExp) >= 5) {
-      out.push(dExp > 0
-        ? { tone: "warn", text: `Gastos ${dExp.toFixed(0)}% maiores que o período anterior.` }
-        : { tone: "good", text: `Gastos ${Math.abs(dExp).toFixed(0)}% menores que o período anterior.` });
-    }
-    if (stats.entradas > 0 && stats.comprometimento > 90) {
-      out.push({ tone: "bad", text: `Renda quase toda comprometida (${stats.comprometimento.toFixed(0)}%).` });
-    } else if (stats.entradas > 0 && stats.comprometimento <= 70 && stats.saidas > 0) {
-      out.push({ tone: "good", text: `Comprometimento saudável da renda (${stats.comprometimento.toFixed(0)}%).` });
-    }
-    if (stats.byCat.length > 0) {
-      const top = stats.byCat[0];
-      const share = stats.saidas > 0 ? (top.value / stats.saidas) * 100 : 0;
-      out.push({ tone: share > 40 ? "warn" : "good", text: `Maior gasto: ${top.name} — R$ ${moeda(top.value)} (${share.toFixed(0)}% do total).` });
-    }
-    const exceeded = monthBudgets.filter(b => b.pct >= 100);
-    if (exceeded.length) out.push({ tone: "bad", text: `Orçamento estourado: ${exceeded.map(b => b.catName).join(", ")}.` });
-    if (stats.pendente > 0) out.push({ tone: "warn", text: `R$ ${moeda(stats.pendente)} ainda pendentes de pagamento.` });
-
-    return out;
-  }, [stats, monthBudgets]);
-
-  // ── KPI card ──────────────────────────────────────────────────────────────────
-  const Delta = ({ value, goodWhenDown = false }: { value: number | null; goodWhenDown?: boolean }) => {
-    if (value === null) return null;
-    const up = value > 0;
-    const neutral = Math.abs(value) < 0.5;
-    const good = neutral ? false : goodWhenDown ? !up : up;
-    const bad  = neutral ? false : goodWhenDown ? up : !up;
-    return (
-      <div className={cn("flex items-center gap-1 mt-1 text-[10px] font-bold",
-        good ? "text-emerald-600" : bad ? "text-red-500" : "text-slate-400")}>
-        {neutral ? <Minus size={11} /> : up ? <ArrowUpRight size={11} /> : <ArrowDownRight size={11} />}
-        <span>{up ? "+" : ""}{value.toFixed(0)}% vs período anterior</span>
-      </div>
-    );
+    const passo = modo === "month" ? 1 : modo === "quarter" ? 3 : 12;
+    setAnchor(a => new Date(a.getFullYear(), a.getMonth() + passo * d, 1));
   };
 
-  return (
-    <motion.div
-      key="overview"
-      initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}
-      className="space-y-5 pb-10"
-    >
-      {/* ── Period selector ─────────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-4 gap-1.5 bg-slate-100 p-1 rounded-2xl">
-        {(["month", "quarter", "year", "all"] as PeriodMode[]).map(m => (
-          <button
-            key={m}
-            onClick={() => { setMode(m); setAnchor(new Date()); }}
-            className={cn(
-              "py-2 rounded-xl text-xs font-bold uppercase tracking-wide transition-all",
-              mode === m ? "bg-white text-emerald-700 shadow-sm" : "text-slate-500 hover:text-slate-700",
-            )}
-          >
-            {MODE_LABEL[m]}
-          </button>
-        ))}
-      </div>
+  // ── Base: despesas lançadas + recorrências previstas ainda não lançadas ─────
+  // Sem as previstas, o mês que vem parecia folgado e "sobrava" dinheiro que já
+  // tinha dono (aluguel, luz, escola…).
+  const passaCat  = (id: string) => !filterCat.length || filterCat.includes(id);
+  const passaResp = (id?: string) => !filterResp.length || filterResp.includes(id ?? "");
+  const fim6 = format(new Date(Number(hoje.slice(0, 4)), Number(hoje.slice(5, 7)) + 6, 0), "yyyy-MM-dd");
 
-      {/* ── Period nav + add ────────────────────────────────────────────────────── */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1">
-          {mode !== "all" && (
-            <button onClick={() => setAnchor(a => shift(mode, a, -1))} className="p-2 rounded-xl hover:bg-slate-100 transition-colors">
-              <ChevronLeft size={18} />
-            </button>
-          )}
-          <span className="text-sm font-black uppercase tracking-wide text-center min-w-[8rem]">{period.label}</span>
-          {mode !== "all" && (
-            <button onClick={() => setAnchor(a => shift(mode, a, 1))} className="p-2 rounded-xl hover:bg-slate-100 transition-colors">
-              <ChevronRight size={18} />
-            </button>
-          )}
-        </div>
-        <button
-          onClick={() => setShowModal(true)}
-          className="bg-emerald-600 text-white p-2.5 rounded-full shadow-lg hover:bg-emerald-700 transition-transform active:scale-95"
-          title="Nova despesa"
-        >
-          <Plus size={22} />
-        </button>
-      </div>
+  const base = useMemo(() => {
+    const ate = p.ate > fim6 ? p.ate : fim6;
+    const skips = buildSkipSet(recurringSkips);
+    const f = (e: Conta) => passaCat(e.category_id) && passaResp(e.responsible_id);
+    return {
+      todas:   ([...expenses, ...ocorrenciasPrevistas(expenses, recurring, skips, hoje, ate)] as Conta[]).filter(f),
+      abertas: contasEmAberto(expenses, recurring, skips, hoje, somarDias(hoje, 7)).filter(f),
+      entradas: incomes.filter(i => passaResp(i.responsible_id)),
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expenses, recurring, recurringSkips, incomes, hoje, p.ate, fim6, filterCat, filterResp]);
 
-      {/* ── Filters ─────────────────────────────────────────────────────────────── */}
-      <FilterBar
-        categories={categories}
-        responsibles={responsibles}
-        category={filterCat}     onCategory={setFilterCat}
-        responsible={filterResp} onResponsible={setFilterResp}
-      />
+  const d = useMemo(() => {
+    const doPeriodo = base.todas.filter(e => na(e.due_date, p));
+    const antes     = anterior ? base.todas.filter(e => na(e.due_date, anterior)) : [];
+    const saidas    = soma(doPeriodo), entradas = soma(base.entradas.filter(i => na(i.date, p)));
+    const pago      = soma(doPeriodo.filter(e => e.paid));
+    const abertasP  = doPeriodo.filter(e => !e.paid);
+    const vencidasP = soma(abertasP.filter(e => e.due_date < hoje));
+    const vencidas  = base.abertas.filter(e => e.due_date < hoje);
+    const prox      = base.abertas.filter(e => e.due_date >= hoje);
 
-      {/* ── KPI cards ───────────────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 gap-3">
-        <div className="card p-4">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Entradas</p>
-          <p className="text-xl font-black tracking-tighter text-teal-600">R$ {moeda(stats.entradas)}</p>
-          <Delta value={pct(stats.entradas, stats.prevEntradas)} />
-        </div>
-        <div className="card p-4">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Saídas</p>
-          <p className="text-xl font-black tracking-tighter text-red-500">R$ {moeda(stats.saidas)}</p>
-          <Delta value={pct(stats.saidas, stats.prevSaidas)} goodWhenDown />
-        </div>
-        <div className={cn("card p-4", stats.saldo < 0 && "ring-1 ring-red-200")}>
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Saldo</p>
-          <p className={cn("text-xl font-black tracking-tighter", stats.saldo >= 0 ? "text-emerald-600" : "text-red-600")}>
-            {stats.saldo >= 0 ? "+" : "−"}R$ {moeda(Math.abs(stats.saldo))}
-          </p>
-          <Delta value={pct(stats.saldo, stats.prevSaldo)} />
-        </div>
-        <div className="card p-4">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Renda comprometida</p>
-          {stats.entradas > 0 ? (
-            <>
-              <p className={cn("text-xl font-black tracking-tighter",
-                stats.comprometimento > 90 ? "text-red-500" : stats.comprometimento > 70 ? "text-amber-500" : "text-emerald-600")}>
-                {stats.comprometimento.toFixed(0)}%
-              </p>
-              <div className="w-full bg-slate-100 rounded-full h-1.5 mt-1.5">
-                <div className={cn("h-1.5 rounded-full",
-                  stats.comprometimento > 90 ? "bg-red-500" : stats.comprometimento > 70 ? "bg-amber-400" : "bg-emerald-500")}
-                  style={{ width: `${Math.min(stats.comprometimento, 100)}%` }} />
-              </div>
-            </>
-          ) : (
-            <p className="text-sm font-bold text-slate-300 mt-1">Sem entradas no período</p>
-          )}
-        </div>
-      </div>
+    // Média só sobre os dias que já passaram: dividir dezembro por 31 no dia 5
+    // fazia o ritmo de gasto parecer seis vezes menor.
+    const ateMedia  = p.ate < hoje ? p.ate : hoje;
+    const primeira  = base.todas.reduce((m, e) => e.due_date && e.due_date < m ? e.due_date : m, hoje);
+    const deMedia   = p.de < primeira ? primeira : p.de;
+    const diasMedia = deMedia <= ateMedia ? diasEntre(deMedia, ateMedia) + 1 : 0;
+    const gastoAteHoje = soma(doPeriodo.filter(e => e.due_date <= ateMedia));
 
-      {/* ── Fluxo do período: o que já saiu, o que ainda vai sair e o que sobra ── */}
-      <div className="card p-5">
-        <h3 className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-3">
-          Fluxo do período
-        </h3>
-        <div className="flex h-2.5 rounded-full overflow-hidden bg-slate-100 mb-3">
-          {stats.saidas > 0 && (
-            <>
-              <div className="bg-emerald-500" style={{ width: `${(stats.pago / stats.saidas) * 100}%` }} />
-              <div className="bg-amber-400"   style={{ width: `${(stats.pendente / stats.saidas) * 100}%` }} />
-            </>
-          )}
-        </div>
-        <div className="grid grid-cols-3 gap-2 text-center">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Já pago</p>
-            <p className="text-base font-black tracking-tight text-emerald-600">R$ {moeda(stats.pago)}</p>
+    const porCat = categories.map(c => {
+      const v = soma(doPeriodo.filter(e => e.category_id === c.id));
+      const a = soma(antes.filter(e => e.category_id === c.id));
+      return { id: c.id, name: c.name, color: c.color, value: v, antes: a, dif: v - a };
+    });
+    const conhecidas = new Set(categories.map(c => c.id));
+    const semCat = soma(doPeriodo.filter(e => !conhecidas.has(e.category_id)));
+    if (semCat > 0) porCat.push({ id: "", name: "Sem categoria", color: "#94a3b8", value: semCat, antes: 0, dif: 0 });
+
+    // Compras parceladas ainda em aberto (independe do período).
+    const grupos = new Map<string, Conta[]>();
+    for (const e of base.todas) if (e.installment_id) grupos.set(e.installment_id, [...(grupos.get(e.installment_id) ?? []), e]);
+    const parceladas = [...grupos.entries()].map(([id, l]) => {
+      const falta = l.filter(e => !e.paid);
+      const total = l[0].installment_total ?? l.length;
+      return { id, nome: l[0].description, falta: soma(falta), restam: falta.length, total, pagas: total - falta.length,
+               fim: falta.reduce((m, e) => e.due_date > m ? e.due_date : m, "") };
+    }).filter(g => g.restam > 0).sort((a, b) => b.falta - a.falta);
+
+    return {
+      doPeriodo, saidas, entradas, pago, aberto: saidas - pago, vencidasP, saldo: entradas - saidas,
+      saidasAntes: soma(antes), entradasAntes: anterior ? soma(base.entradas.filter(i => na(i.date, anterior))) : 0,
+      vencidas, prox, media: diasMedia ? gastoAteHoje / diasMedia : 0, diasMedia,
+      fixas: soma(doPeriodo.filter(e => e.recurring_id)),
+      maior: [...doPeriodo].sort((a, b) => b.value - a.value),
+      porCat: porCat.filter(c => c.value > 0).sort((a, b) => b.value - a.value),
+      variacao: porCat.filter(c => anterior && c.id && Math.abs(c.dif) >= 1).sort((a, b) => Math.abs(b.dif) - Math.abs(a.dif)).slice(0, 6),
+      porResp: [...responsibles.map(r => ({ name: r.name, value: soma(doPeriodo.filter(e => e.responsible_id === r.id)) })),
+        { name: "Sem responsável", value: soma(doPeriodo.filter(e => !responsibles.some(r => r.id === e.responsible_id))) }]
+        .filter(x => x.value > 0).sort((a, b) => b.value - a.value),
+      parceladas, primeira,
+    };
+  }, [base, p, anterior, categories, responsibles, hoje]);
+
+  const tendencia = useMemo(() => faixas(modo, anchor, p, d.primeira).map(f => ({
+    name: f.rotulo, Entradas: soma(base.entradas.filter(i => na(i.date, f))), Saídas: soma(base.todas.filter(e => na(e.due_date, f))),
+  })), [base, modo, anchor, p, d.primeira]);
+
+  // Já comprometido nos próximos meses: parcelas, recorrentes e contas lançadas.
+  const projecao = useMemo(() => Array.from({ length: 6 }, (_, i) => {
+    const mes = format(new Date(Number(hoje.slice(0, 4)), Number(hoje.slice(5, 7)) + i, 1), "yyyy-MM");
+    const l = base.todas.filter(e => e.due_date.startsWith(mes) && !e.paid);
+    const parc = soma(l.filter(e => e.installment_id)), rec = soma(l.filter(e => !e.installment_id && e.recurring_id));
+    return { name: rotuloMes(mes).replace("/20", "/"), value: soma(l), parc, rec };
+  }), [base, hoje]);
+
+  const mesOrc = modo === "month" ? p.de.slice(0, 7) : hoje.slice(0, 7);
+  const orcamentos = useMemo(() => budgets.filter(b => b.month === mesOrc && b.limit_value > 0 && passaCat(b.category_id)).map(b => {
+    const cat = categories.find(c => c.id === b.category_id);
+    // O orçamento é da família: não encolhe com o filtro de responsável.
+    const gasto = soma(expenses.filter(e => e.category_id === b.category_id && e.due_date?.startsWith(mesOrc)));
+    return { ...b, nome: cat?.name ?? "—", cor: cat?.color ?? "#94a3b8", gasto, pct: gasto / b.limit_value * 100 };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }).sort((a, b) => b.pct - a.pct), [budgets, categories, expenses, mesOrc, filterCat]);
+
+  // ── Atenção: só o que pede uma decisão, do mais urgente ao menos ─────────────
+  const avisos: { tom: "bom" | "ruim" | "atencao"; texto: string }[] = [];
+  if (d.vencidas.length) avisos.push({ tom: "ruim", texto: `${d.vencidas.length} conta(s) vencida(s), R$ ${moeda(soma(d.vencidas))}. A mais antiga é ${d.vencidas[0].description}, de ${br(d.vencidas[0].due_date)}.` });
+  if (d.prox.length) avisos.push({ tom: "atencao", texto: `Separe R$ ${moeda(soma(d.prox))} para ${d.prox.length} conta(s) dos próximos 7 dias. A primeira: ${d.prox[0].description}, ${br(d.prox[0].due_date)}.` });
+  if (d.entradas > 0 && d.saldo < 0) avisos.push({ tom: "ruim", texto: `As saídas passam das entradas em R$ ${moeda(-d.saldo)} neste período.` });
+  for (const o of orcamentos.filter(x => x.pct >= 80).slice(0, 3)) avisos.push(o.pct > 100
+    ? { tom: "ruim", texto: `${o.nome} passou R$ ${moeda(o.gasto - o.limit_value)} do orçamento.` }
+    : { tom: "atencao", texto: `${o.nome} já usou ${o.pct.toFixed(0)}% do orçamento; restam R$ ${moeda(o.limit_value - o.gasto)}.` });
+  const alta = d.variacao.find(v => v.dif > 0 && v.antes > 0 && v.dif / v.antes >= 0.2);
+  if (alta) avisos.push({ tom: "atencao", texto: `${alta.name} subiu R$ ${moeda(alta.dif)}${alta.dif / alta.antes <= 3 ? ` (${(alta.dif / alta.antes * 100).toFixed(0)}%)` : ""} sobre o período anterior.` });
+  if (d.entradas === 0 && d.saidas > 0) avisos.push({ tom: "atencao", texto: "Nenhuma entrada lançada no período: saldo e renda comprometida ficam sem base." });
+  if (!avisos.length && d.saidas > 0) avisos.push({ tom: "bom", texto: "Nada vencido, nada vencendo em 7 dias e contas dentro das entradas." });
+
+  // ── Cartões ──────────────────────────────────────────────────────────────────
+  const delta = (v: number | null, bomSeCai = false) => {
+    if (v === null) return null;
+    const neutro = Math.abs(v) < 0.5, bom = bomSeCai ? v < 0 : v > 0;
+    const Icone = neutro ? Minus : v > 0 ? ArrowUpRight : ArrowDownRight;
+    return (
+      <span className={cn("flex items-center gap-1 font-bold", neutro ? "text-slate-500" : bom ? "text-emerald-700" : "text-red-600")}>
+        <Icone size={12} className="shrink-0" />{v > 300 ? "bem acima do anterior" : `${v > 0 ? "+" : ""}${v.toFixed(0)}% sobre o anterior`}
+      </span>
+    );
+  };
+  const comp = d.entradas > 0 ? d.saidas / d.entradas * 100 : null;
+  const totalParcelas = soma(d.parceladas.map(x => ({ value: x.falta })));
+  const R = (v: number) => `${v < 0 ? "−" : ""}R$ ${moeda(Math.abs(v))}`;
+  const cartao: Record<CartaoId, { v: string; cor?: string; sub?: React.ReactNode }> = {
+    entradas:     { v: R(d.entradas), cor: "text-teal-700", sub: delta(pct(d.entradas, d.entradasAntes)) },
+    saidas:       { v: R(d.saidas), sub: delta(pct(d.saidas, d.saidasAntes), true) },
+    saldo:        { v: R(d.saldo), cor: d.saldo >= 0 ? "text-emerald-700" : "text-red-600", sub: d.saldo >= 0 ? "sobra no período" : "falta no período" },
+    comprometida: { v: comp === null ? "—" : `${comp.toFixed(0)}%`, cor: comp === null ? "text-slate-400" : comp > 90 ? "text-red-600" : comp > 70 ? "text-amber-600" : "text-emerald-700",
+                    sub: comp === null ? "sem entradas no período" : comp > 90 ? "acima do seguro" : comp > 70 ? "perto do limite" : "nível saudável" },
+    vencidas:     { v: R(soma(d.vencidas)), cor: d.vencidas.length ? "text-red-600" : "text-emerald-700", sub: d.vencidas.length ? `${d.vencidas.length} em atraso, hoje` : "nenhuma em atraso" },
+    proximos7:    { v: R(soma(d.prox)), cor: d.prox.length ? "text-amber-600" : undefined, sub: `${d.prox.length} conta(s) até ${br(somarDias(hoje, 7))}` },
+    abertas:      { v: R(d.aberto), sub: `${d.doPeriodo.filter(e => !e.paid).length} conta(s) não pagas` },
+    pago:         { v: R(d.pago), cor: "text-emerald-700", sub: d.saidas > 0 ? `${(d.pago / d.saidas * 100).toFixed(0)}% das saídas` : undefined },
+    mediaDia:     { v: R(d.media), sub: d.diasMedia ? `em ${d.diasMedia} dia(s) corridos` : "período ainda não começou" },
+    maior:        { v: R(d.maior[0]?.value ?? 0), sub: d.maior[0]?.description },
+    fixas:        { v: R(d.fixas), sub: d.saidas > 0 ? `${(d.fixas / d.saidas * 100).toFixed(0)}% das saídas são recorrentes` : undefined },
+    parcelado:    { v: R(totalParcelas), sub: `${d.parceladas.length} compra(s) em aberto` },
+  };
+
+  // ── Seções ───────────────────────────────────────────────────────────────────
+  const vazio = (t: string) => <p className="text-center text-slate-400 text-sm py-6">{t}</p>;
+  const barras = (dados: { name: string; value: number; color?: string }[], largura = 104) => (
+    <div style={{ height: Math.max(80, dados.length * 38) }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={dados} layout="vertical" margin={{ top: 0, right: 92, left: 0, bottom: 0 }}>
+          <XAxis type="number" hide />
+          <YAxis dataKey="name" type="category" fontSize={12} fontWeight={600} axisLine={false} tickLine={false} width={largura} />
+          <Tooltip cursor={{ fill: "#f1f5f9" }} formatter={(v: number) => [`R$ ${moeda(v)}`, "Total"]} />
+          <Bar isAnimationActive={false} dataKey="value" radius={[0, 4, 4, 0]} barSize={16} fill={COR_UNICA}>
+            {dados.map((x, i) => <Cell key={i} fill={x.color ?? COR_UNICA} />)}
+            <LabelList dataKey="value" position="right" fontSize={11} fontWeight={700} fill="#334155" formatter={(v: number) => `R$ ${moeda(v)}`} />
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+
+  const secao: Record<SecaoId, () => React.ReactNode> = {
+    diagnostico: () => !!avisos.length && (
+      <Secao id="diagnostico">
+        <ul className="space-y-2.5">
+          {avisos.map((a, i) => (
+            <li key={i} className="flex items-start gap-2.5 text-[13px] font-medium text-slate-700 leading-snug">
+              {a.tom === "bom" ? <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
+                : <AlertCircle size={16} className={cn("shrink-0 mt-0.5", a.tom === "ruim" ? "text-red-600" : "text-amber-500")} />}
+              {a.texto}
+            </li>
+          ))}
+        </ul>
+      </Secao>
+    ),
+    fluxo: () => {
+      const partes = [
+        { r: "Pago",     v: d.pago,                 c: "bg-emerald-500", t: "text-emerald-700" },
+        { r: "Vencido",  v: d.vencidasP,            c: "bg-red-500",     t: "text-red-600" },
+        { r: "A vencer", v: d.aberto - d.vencidasP, c: "bg-amber-400",   t: "text-amber-600" },
+      ];
+      return (
+        <Secao id="fluxo" nota={d.entradas > 0
+          ? `Pagando tudo, ${d.saldo >= 0 ? "sobram" : "faltam"} R$ ${moeda(Math.abs(d.saldo))}.` : `Total de saídas: R$ ${moeda(d.saidas)}.`}>
+          <div className="flex gap-0.5 h-2.5 rounded-full overflow-hidden bg-slate-100 mb-3">
+            {d.saidas > 0 && partes.filter(x => x.v > 0).map(x => <div key={x.r} className={x.c} style={{ width: `${x.v / d.saidas * 100}%` }} />)}
           </div>
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">A vencer</p>
-            <p className="text-base font-black tracking-tight text-amber-600">R$ {moeda(stats.pendente)}</p>
-          </div>
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Sobra prevista</p>
-            <p className={cn("text-base font-black tracking-tight", stats.saldo >= 0 ? "text-emerald-600" : "text-red-600")}>
-              {stats.saldo >= 0 ? "" : "−"}R$ {moeda(Math.abs(stats.saldo))}
-            </p>
-          </div>
-        </div>
-        <p className="text-[11px] text-slate-400 mt-3 leading-snug">
-          {stats.pendente > 0
-            ? `Se pagar tudo que ainda vence, ${stats.saldo >= 0
-                ? `sobram R$ ${moeda(stats.saldo)}`
-                : `faltam R$ ${moeda(Math.abs(stats.saldo))}`} no período.`
-            : "Nada pendente neste período — tudo que venceu já está pago."}
-        </p>
-      </div>
-
-      {/* ── Insights ────────────────────────────────────────────────────────────── */}
-      {insights.length > 0 && (
-        <div className="card p-5">
-          <h3 className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-3">Diagnóstico do período</h3>
-          <div className="space-y-2">
-            {insights.map((ins, i) => (
-              <div key={i} className="flex items-start gap-2.5">
-                {ins.tone === "good"
-                  ? <CheckCircle2 size={15} className="text-emerald-500 shrink-0 mt-0.5" />
-                  : <AlertCircle size={15} className={cn("shrink-0 mt-0.5", ins.tone === "bad" ? "text-red-500" : "text-amber-500")} />}
-                <p className={cn("text-xs font-medium leading-relaxed",
-                  ins.tone === "good" ? "text-emerald-700" : ins.tone === "bad" ? "text-red-700" : "text-amber-700")}>
-                  {ins.text}
-                </p>
+          <div className="grid grid-cols-3 gap-2">
+            {partes.map(x => (
+              <div key={x.r} className="min-w-0">
+                <p className="text-[11px] font-bold text-slate-500 flex items-center gap-1.5"><span className={cn("w-2 h-2 rounded-full", x.c)} />{x.r}</p>
+                <p className={cn("text-sm min-[400px]:text-base font-black tracking-tight", x.t)}>R$ {moeda(x.v)}</p>
               </div>
             ))}
           </div>
-        </div>
-      )}
-
-      {/* ── Trend: Entradas vs Saídas ───────────────────────────────────────────── */}
-      <div className="card p-5">
-        <div className="flex items-center gap-2 mb-5">
-          <TrendingUp size={15} className="text-teal-500" />
-          <h3 className="text-xs font-bold uppercase tracking-widest text-slate-500">Entradas vs Saídas</h3>
-        </div>
-        <div style={{ height: Math.max(220, trend.length * 46) }}>
+        </Secao>
+      );
+    },
+    tendencia: () => (
+      <Secao id="tendencia">
+        <div style={{ height: tendencia.length * 46 + 34 }}>
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={trend} layout="vertical" margin={{ top: 4, right: 90, left: 8, bottom: 4 }}>
+            <BarChart data={tendencia} layout="vertical" barGap={2} margin={{ top: 0, right: 74, left: 0, bottom: 0 }}>
               <XAxis type="number" hide />
-              <YAxis dataKey="name" type="category" fontSize={11} fontWeight={600} axisLine={false} tickLine={false} width={56} />
-              <Tooltip formatter={(v: number) => `R$ ${moeda(v)}`} />
-              <Legend wrapperStyle={{ fontSize: 11 }} />
-              <Bar dataKey="Entradas" fill="#14b8a6" radius={[0, 4, 4, 0]}>
-                <LabelList dataKey="Entradas" position="right" fontSize={9} fontWeight={700} formatter={(v: number) => v > 0 ? moeda(v) : ""} />
-              </Bar>
-              <Bar dataKey="Saídas" fill="#f87171" radius={[0, 4, 4, 0]}>
-                <LabelList dataKey="Saídas" position="right" fontSize={9} fontWeight={700} formatter={(v: number) => v > 0 ? moeda(v) : ""} />
-              </Bar>
+              <YAxis dataKey="name" type="category" fontSize={11} fontWeight={600} axisLine={false} tickLine={false} width={52} />
+              <Tooltip cursor={{ fill: "#f1f5f9" }} formatter={(v: number) => `R$ ${moeda(v)}`} />
+              <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} formatter={v => <span className="text-slate-600">{v}</span>} />
+              {([["Entradas", COR_ENTRADA], ["Saídas", COR_SAIDA]] as const).map(([k, cor]) => (
+                <Bar isAnimationActive={false} key={k} dataKey={k} fill={cor} radius={[0, 4, 4, 0]} barSize={13}>
+                  <LabelList dataKey={k} position="right" fontSize={10} fontWeight={700} fill="#334155" formatter={(v: number) => v > 0 ? moeda(v) : ""} />
+                </Bar>
+              ))}
             </BarChart>
           </ResponsiveContainer>
         </div>
-      </div>
-
-      {/* ── Gastos por categoria ────────────────────────────────────────────────── */}
-      <div className="card p-5">
-        <div className="flex items-center gap-2 mb-5">
-          <TrendingDown size={15} className="text-slate-400" />
-          <h3 className="text-xs font-bold uppercase tracking-widest text-slate-500">Para onde foi o dinheiro</h3>
-        </div>
-        {stats.byCat.length === 0 ? (
-          <p className="text-center text-slate-400 text-sm py-8">Nenhuma despesa no período.</p>
-        ) : (
-          <div style={{ height: Math.max(180, stats.byCat.length * 46) }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={stats.byCat} layout="vertical" margin={{ top: 4, right: 100, left: 8, bottom: 4 }}>
-                <XAxis type="number" hide />
-                <YAxis dataKey="name" type="category" fontSize={12} fontWeight={600} axisLine={false} tickLine={false} width={110} />
-                <Tooltip formatter={(v: number) => `R$ ${moeda(v)}`} />
-                <Bar dataKey="value" radius={[0, 6, 6, 0]}>
-                  {stats.byCat.map((d, i) => <Cell key={i} fill={d.color} />)}
-                  <LabelList dataKey="value" position="right" fontSize={11} fontWeight={700} formatter={(v: number) => `R$ ${moeda(v)}`} />
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-      </div>
-
-      {/* ── Por responsável (quando não filtrado) ───────────────────────────────── */}
-      {!filterResp.length && stats.byResp.length > 0 && (
-        <div className="card p-5">
-          <h3 className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-5">Gastos por responsável</h3>
-          <div style={{ height: Math.max(160, stats.byResp.length * 46) }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={stats.byResp} layout="vertical" margin={{ top: 4, right: 100, left: 8, bottom: 4 }}>
-                <XAxis type="number" hide />
-                <YAxis dataKey="name" type="category" fontSize={12} fontWeight={600} axisLine={false} tickLine={false} width={90} />
-                <Tooltip formatter={(v: number) => `R$ ${moeda(v)}`} />
-                <Bar dataKey="value" fill="#6366f1" radius={[0, 6, 6, 0]}>
-                  <LabelList dataKey="value" position="right" fontSize={11} fontWeight={700} formatter={(v: number) => `R$ ${moeda(v)}`} />
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      )}
-
-      {/* ── Orçamentos (modo mês) ───────────────────────────────────────────────── */}
-      {monthBudgets.length > 0 && (
-        <div className="card p-5">
-          <h3 className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-4">Orçamentos do mês</h3>
+      </Secao>
+    ),
+    categorias: () => (
+      <Secao id="categorias" nota={d.porCat[0] && `${d.porCat[0].name} responde por ${(d.porCat[0].value / d.saidas * 100).toFixed(0)}% das saídas.`}>
+        {d.porCat.length ? barras(d.porCat) : vazio("Nenhuma despesa no período.")}
+      </Secao>
+    ),
+    variacao: () => anterior && (
+      <Secao id="variacao" nota="Por categoria, em relação ao período anterior.">
+        {d.variacao.length ? (
+          <ul className="divide-y divide-slate-100">
+            {d.variacao.map(v => (
+              <li key={v.id} className="flex items-center gap-3 py-2 text-sm">
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: v.color }} />
+                <span className="flex-1 min-w-0">
+                  <span className="block font-bold text-slate-800 truncate">{v.name}</span>
+                  <span className="block text-xs text-slate-500">R$ {moeda(v.antes)} → R$ {moeda(v.value)}</span>
+                </span>
+                <span className={cn("font-black flex items-center gap-1 whitespace-nowrap", v.dif > 0 ? "text-red-600" : "text-emerald-700")}>
+                  {v.dif > 0 ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />} R$ {moeda(Math.abs(v.dif))}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : vazio("Sem mudanças relevantes.")}
+      </Secao>
+    ),
+    orcamentos: () => (
+      <Secao id="orcamentos" nota={rotuloMes(mesOrc)}>
+        {orcamentos.length ? (
           <div className="space-y-3">
-            {monthBudgets.map(b => {
-              const over = b.pct >= 100, warn = !over && b.pct >= 80;
+            {orcamentos.map(b => {
+              const cheio = b.pct > 100, perto = !cheio && b.pct >= 80;
               return (
                 <div key={b.id}>
-                  <div className="flex items-center justify-between mb-1">
-                    <div className="flex items-center gap-2">
-                      <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: b.catColor }} />
-                      <span className="text-xs font-bold text-slate-700">{b.catName}</span>
-                      {over && <span className="text-[9px] font-black text-red-600 bg-red-100 px-1.5 py-0.5 rounded-full uppercase">Estourado</span>}
-                    </div>
-                    <span className={cn("text-[10px] font-black", over ? "text-red-600" : warn ? "text-amber-600" : "text-slate-500")}>
-                      R$ {moeda(b.spent)} / {moeda(b.limit_value)}
+                  <div className="flex items-baseline justify-between gap-2 mb-1 text-xs">
+                    <span className="font-bold text-slate-700 flex items-center gap-2 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: b.cor }} />
+                      <span className="truncate">{b.nome}</span>
+                      {cheio && <span className="text-[10px] font-black text-red-700 bg-red-100 px-1.5 py-0.5 rounded-full">Estourado</span>}
+                    </span>
+                    <span className={cn("font-bold whitespace-nowrap", cheio ? "text-red-600" : perto ? "text-amber-600" : "text-slate-500")}>
+                      R$ {moeda(b.gasto)} de {moeda(b.limit_value)}
                     </span>
                   </div>
-                  <div className="w-full bg-slate-100 rounded-full h-2">
-                    <div className={cn("h-2 rounded-full transition-all", over ? "bg-red-500" : warn ? "bg-amber-400" : "bg-emerald-500")}
-                      style={{ width: `${Math.min(b.pct, 100)}%` }} />
+                  <div className="bg-slate-100 rounded-full h-2">
+                    <div className={cn("h-2 rounded-full", cheio ? "bg-red-500" : perto ? "bg-amber-400" : "bg-emerald-500")} style={{ width: `${Math.min(b.pct, 100)}%` }} />
                   </div>
                 </div>
               );
             })}
           </div>
+        ) : vazio("Defina limites por categoria em Configurações.")}
+      </Secao>
+    ),
+    projecao: () => (
+      <Secao id="projecao" nota="O que já está comprometido: parcelas, recorrentes e contas lançadas.">
+        {projecao.some(x => x.value > 0) ? barras(projecao, 56) : vazio("Nada comprometido nos próximos meses.")}
+      </Secao>
+    ),
+    parcelamentos: () => (
+      <Secao id="parcelamentos" nota={d.parceladas.length ? `Faltam R$ ${moeda(totalParcelas)} no total.` : undefined}>
+        {d.parceladas.length ? (
+          <ul className="space-y-3">
+            {d.parceladas.slice(0, 8).map(g => (
+              <li key={g.id}>
+                <div className="flex justify-between gap-3 text-sm">
+                  <span className="font-bold text-slate-800 truncate">{g.nome}</span>
+                  <span className="font-black whitespace-nowrap">R$ {moeda(g.falta)}</span>
+                </div>
+                <div className="bg-slate-100 rounded-full h-1.5 my-1">
+                  <div className="h-1.5 rounded-full bg-indigo-500" style={{ width: `${g.pagas / g.total * 100}%` }} />
+                </div>
+                <p className="text-xs text-slate-500">{g.pagas} de {g.total} pagas · termina em {rotuloMes(g.fim.slice(0, 7))}</p>
+              </li>
+            ))}
+            {d.parceladas.length > 8 && <li className="text-xs font-bold text-slate-500">e mais {d.parceladas.length - 8} compra(s)</li>}
+          </ul>
+        ) : vazio("Nenhuma compra parcelada em aberto.")}
+      </Secao>
+    ),
+    maiores: () => (
+      <Secao id="maiores">
+        {d.maior.length ? (
+          <ol className="divide-y divide-slate-100">
+            {d.maior.slice(0, 7).map(e => (
+              <li key={e.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                <span className="min-w-0"><span className="block font-bold text-slate-800 truncate">{e.description}</span>
+                  <span className="block text-xs text-slate-500">{br(e.due_date)} · {categories.find(c => c.id === e.category_id)?.name ?? "Sem categoria"}</span></span>
+                <span className="font-black whitespace-nowrap">R$ {moeda(e.value)}</span>
+              </li>
+            ))}
+          </ol>
+        ) : vazio("Nenhuma despesa no período.")}
+      </Secao>
+    ),
+    responsaveis: () => <Secao id="responsaveis">{d.porResp.length ? barras(d.porResp) : vazio("Nenhuma despesa no período.")}</Secao>,
+  };
+
+  const atalhos: [string, string, string][] = [
+    ["7 dias", somarDias(hoje, -6), hoje], ["30 dias", somarDias(hoje, -29), hoje], ["90 dias", somarDias(hoje, -89), hoje],
+    ["Próximos 30", hoje, somarDias(hoje, 29)], ["Ano até hoje", `${hoje.slice(0, 4)}-01-01`, hoje],
+  ];
+
+  return (
+    <motion.div key="overview" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="space-y-4 pb-10">
+      <div className="grid grid-cols-5 gap-1 bg-slate-100 p-1 rounded-2xl">
+        {MODOS.map(([m, nome]) => (
+          <button key={m} aria-pressed={modo === m} onClick={() => { setPainel({ ...painel, modo: m }); setAnchor(new Date()); }}
+            className={cn("py-2.5 rounded-xl text-xs font-bold transition-all", modo === m ? "bg-white text-emerald-700 shadow-sm" : "text-slate-500")}>
+            {nome}
+          </button>
+        ))}
+      </div>
+
+      {modo === "custom" && (
+        <div className="card p-4 space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="min-w-0"><label className="label" htmlFor="p-de">De</label>
+              <input id="p-de" type="date" className="input" value={painel.de} onChange={e => e.target.value && setPainel({ ...painel, de: e.target.value })} /></div>
+            <div className="min-w-0"><label className="label" htmlFor="p-ate">Até</label>
+              <input id="p-ate" type="date" className="input" value={painel.ate} onChange={e => e.target.value && setPainel({ ...painel, ate: e.target.value })} /></div>
+          </div>
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {atalhos.map(([nome, de, ate]) => (
+              <button key={nome} onClick={() => setPainel({ ...painel, de, ate })}
+                className={cn("shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border",
+                  painel.de === de && painel.ate === ate ? "bg-emerald-600 text-white border-emerald-600" : "bg-white text-slate-600 border-slate-200")}>{nome}</button>
+            ))}
+          </div>
         </div>
       )}
 
+      <div className="flex items-center gap-1">
+        {modo !== "all" && <button onClick={() => mover(-1)} aria-label="Período anterior" className="p-2 -ml-2 rounded-xl hover:bg-slate-100"><ChevronLeft size={18} /></button>}
+        <span className={cn("font-black first-letter:uppercase", modo === "custom" ? "text-xs" : "text-sm")}>{p.rotulo}</span>
+        {modo !== "all" && <button onClick={() => mover(1)} aria-label="Próximo período" className="p-2 rounded-xl hover:bg-slate-100"><ChevronRight size={18} /></button>}
+        <span className="flex-1" />
+        <button onClick={() => setPersonalizar(true)} className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700">
+          <SlidersHorizontal size={14} /> Personalizar
+        </button>
+        <button onClick={() => setShowModal(true)} title="Nova despesa" aria-label="Nova despesa"
+          className="bg-emerald-600 text-white p-2.5 rounded-full shadow-lg hover:bg-emerald-700 active:scale-95 transition-transform"><Plus size={18} /></button>
+      </div>
+
+      <FilterBar categories={categories} responsibles={responsibles} category={filterCat} onCategory={setFilterCat}
+        responsible={filterResp} onResponsible={setFilterResp} />
+      {filterCat.length > 0 && <p className="text-xs text-slate-500 px-1">Entradas não têm categoria: saldo e renda comprometida comparam só as categorias escolhidas com toda a entrada.</p>}
+
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+        {painel.cartoes.filter(c => c.on).map(({ id }) => {
+          const c = cartao[id];
+          return (
+            <div key={id} className="card p-4 min-w-0">
+              <p className="text-xs font-bold text-slate-500">{CARTOES[id]}</p>
+              <p className={cn("text-lg min-[400px]:text-xl font-black tracking-tight mt-0.5", c.cor ?? "text-slate-900")}>{c.v}</p>
+              <div className="text-[11px] text-slate-500 mt-1 leading-tight break-words">{c.sub}</div>
+            </div>
+          );
+        })}
+      </div>
+
+      {painel.secoes.filter(s => s.on).map(({ id }) => <React.Fragment key={id}>{secao[id]()}</React.Fragment>)}
+
       <ExpenseModal open={showModal} editing={null} onClose={() => setShowModal(false)} />
+      {personalizar && <PersonalizarPainel painel={painel} onMudar={setPainel} onClose={() => setPersonalizar(false)} hoje={hoje} />}
     </motion.div>
   );
 }
