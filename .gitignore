@@ -10,3 +10,4 @@ expenses.db
 *.db
 .netlify/
 public/ocr/
+public/voz/

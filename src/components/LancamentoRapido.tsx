@@ -6,6 +6,8 @@ import { AlertTriangle, Camera, Check, Loader2, Mic, Plus, Square, Trash2, X } f
 import { useData } from "../context/DataContext";
 import type { Expense, Income, RecurringExpense, RecurringIncome } from "../types";
 import { ditar, reconhecimentoDoNavegador, type Ditado, type MotivoFim } from "../lib/ditado";
+import { escutar } from "../lib/escuta";
+import { prepararVoz, transcrever } from "../lib/leitorVoz";
 import { interpretarFala, interpretarRecibo, type Rascunho } from "../lib/interpretar";
 import { aquecer, lerFotos } from "../lib/leitorFoto";
 import { cn, formatCurrency, generateId, gerarParcelas } from "../lib/utils";
@@ -74,6 +76,14 @@ const AVISO_FALA: Partial<Record<MotivoFim, string>> = {
   "travou":        "O microfone não respondeu. Toque para falar de novo, ou use o microfone do teclado no campo abaixo.",
 };
 
+/**
+ * No iPhone o reconhecimento de fala do sistema só funciona na primeira vez (iOS
+ * 27, WebKit 326069), então lá o app usa sempre a escuta própria. Nos outros, só
+ * se o do navegador não existir ou travar.
+ */
+const EH_IPHONE = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let escutaPropria = EH_IPHONE || !reconhecimentoDoNavegador();
+
 // ─── Tela ─────────────────────────────────────────────────────────────────────
 
 type Item = Rascunho & { id: string };
@@ -110,9 +120,11 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
   const [tentou,    setTentou]    = useState(false);
   const [baixando,  setBaixando]  = useState(false);
   const [ouvido,    setOuvido]    = useState("");
-  // O iPhone não guarda a permissão do microfone de app da Tela de Início: pede de
-  // novo a cada abertura. O microfone do teclado é do sistema e nunca pede.
-  const [teclado,   setTeclado]   = useState(() => localStorage.getItem("voz_teclado") === "1");
+  // Vale só para esta vez: guardada, a escolha parecia microfone quebrado depois.
+  const [teclado,   setTeclado]   = useState(false);
+  const [carga,     setCarga]     = useState<number | null>(null);
+  const [fechando,  setFechando]  = useState(false);
+  const nivel   = useRef<HTMLDivElement>(null);
   const campo   = useRef<HTMLTextAreaElement>(null);
   const ditado  = useRef<Ditado | null>(null);
   const textoRef = useRef(texto);
@@ -143,36 +155,51 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
 
   const trocarModo = () => {
     const novo = !teclado;
-    localStorage.setItem("voz_teclado", novo ? "1" : "0");
     setTeclado(novo);
     setAviso("");
-    if (novo) campo.current?.focus(); else ouvir(true);
+    if (novo) campo.current?.focus(); else ouvir();
   };
 
-  const ouvir = (forcar = false) => {
-    if (teclado && !forcar) { campo.current?.focus(); return; }
-    const Classe = reconhecimentoDoNavegador();
-    if (!Classe) { setAviso("Toque no campo abaixo e use o microfone do teclado para ditar."); return; }
+  const ouvir = () => {
     ditado.current?.cancelar();
     setAviso("");
     setOuvindo(true);
-    ditado.current = ditar({
-      Classe, inicial: textoRef.current,
+    setFechando(false);
+    const comum = {
+      inicial: textoRef.current,
       // Nota aceita qualquer texto; lançamento precisa ter valor e descrição.
       basta: t => destino === "nota" ? !!t
         : interpretarFala(t, ctx).some(r => r.value !== undefined && !!r.description),
-      primeiraVez: !localStorage.getItem("ditado_ok"),
-      aoOuvir: t => { setTexto(t); localStorage.setItem("ditado_ok", "1"); },
-      aoTerminar: (t, motivo) => {
+      aoOuvir: (t: string) => { setTexto(t); localStorage.setItem("ditado_ok", "1"); },
+      aoTerminar: (t: string, motivo: MotivoFim) => {
         ditado.current = null;
         setOuvindo(false);
+        setCarga(null);
+        // O do navegador falhou sem ouvir nada: passa para o nosso, já ouvindo.
+        if (!escutaPropria && !t && /^(travou|indisponivel|nada-ouvido)$/.test(motivo)) {
+          escutaPropria = true;
+          if (motivo !== "nada-ouvido") { ouvir(); return; }
+        }
         if (motivo === "completo") { revisar(t); return; }
         setAviso(AVISO_FALA[motivo] ?? (!t ? AVISO_FALA["nada-ouvido"]!
           : interpretarFala(t, ctx).some(r => r.value !== undefined) ? "Faltou dizer o que foi. Toque no microfone e complete."
           : FALTA_VALOR));
       },
+    };
+    const Classe = reconhecimentoDoNavegador();
+    if (!escutaPropria && Classe) {
+      ditado.current = ditar({ ...comum, Classe, primeiraVez: !localStorage.getItem("ditado_ok") });
+      return;
+    }
+    const casa = new Set([...responsibles, ...opcoes].map(x => x.name));
+    for (const e of ctx.expenses.slice(-400)) if (e.description) casa.add(e.description);
+    const pronto = prepararVoz([...casa], p => setCarga(p)).then(() => setCarga(null));
+    ditado.current = escutar({
+      ...comum, pronto, transcrever,
+      aoNivel: n => { if (nivel.current) nivel.current.style.transform = `scaleX(${n})`; },
     });
   };
+  const encerrarFala = () => { setFechando(true); ditado.current?.parar(); };
 
   // Uma vez por abertura; a referência evita repetir no StrictMode.
   const iniciado = useRef(false);
@@ -210,7 +237,7 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
   useEffect(() => {
     const largar = () => {
       if (document.visibilityState !== "hidden" || !ditado.current) return;
-      ditado.current.cancelar(); ditado.current = null; setOuvindo(false);
+      ditado.current.cancelar(); ditado.current = null; setOuvindo(false); setCarga(null);
     };
     document.addEventListener("visibilitychange", largar);
     return () => {
@@ -310,22 +337,33 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
 
           {fase === "captura" && (
             <>
-              <button onClick={() => ouvindo ? ditado.current?.parar() : ouvir()}
+              <button onClick={() => ouvindo ? encerrarFala() : ouvir()}
                 hidden={teclado}
                 aria-label={ouvindo ? "Parar de ouvir" : "Começar a falar"}
                 className={cn("mx-auto w-24 h-24 rounded-full text-white flex items-center justify-center shadow-xl transition-all active:scale-95",
                   ouvindo ? "bg-red-500 animate-pulse" : "bg-emerald-600")}>
                 {ouvindo ? <Square size={32} /> : <Mic size={38} />}
               </button>
-              <p className="text-center text-sm font-bold text-slate-600">{teclado ? "Toque no microfone do teclado e fale" : ouvindo ? (texto ? "Ouvindo… toque em Pronto quando acabar" : "Ouvindo… pode falar") : "Toque para falar"}</p>
+              <p className="text-center text-sm font-bold text-slate-600">{teclado ? "Toque no microfone do teclado e fale" : fechando && ouvindo ? "Escrevendo o que você disse…"
+                : ouvindo ? (texto ? "Ouvindo… toque em Pronto quando acabar" : "Ouvindo… pode falar") : "Toque para falar"}</p>
+              {ouvindo && escutaPropria && (
+                <div className="mx-auto w-40 h-2 bg-slate-100 rounded-full overflow-hidden" aria-hidden="true">
+                  <div ref={nivel} className="h-full bg-emerald-500 rounded-full origin-center transition-transform duration-100" style={{ transform: "scaleX(0)" }} />
+                </div>
+              )}
+              {ouvindo && carga !== null && (
+                <p className="text-center text-xs font-medium text-slate-500" role="status">
+                  Preparando a voz: {Math.round(carga * 100)}%. Pode falar, já estou gravando.
+                </p>
+              )}
               <textarea ref={campo} value={texto} onChange={e => setTexto(e.target.value)}
-                onFocus={() => { ditado.current?.cancelar(); ditado.current = null; setOuvindo(false); }} rows={3} className="input resize-none"
+                onFocus={() => { ditado.current?.cancelar(); ditado.current = null; setOuvindo(false); setCarga(null); }} rows={3} className="input resize-none"
                 aria-label="O que foi dito" placeholder={T.exemplo} />
               <p className="text-xs text-slate-500 leading-relaxed">
                 {T.dica}
               </p>
               <button type="button" onClick={trocarModo} className="w-full text-left text-xs font-bold text-emerald-700 py-1">
-                {teclado ? "Usar o microfone do app" : "Usar o microfone do teclado (não pede permissão)"}
+                {teclado ? "Usar o microfone do app" : "Usar o microfone do teclado"}
               </button>
             </>
           )}
@@ -426,7 +464,7 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
 
         <div className="p-5 pt-3 border-t border-slate-100" style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)" }}>
           {fase === "captura" && (
-            <button disabled={!texto.trim()} onClick={() => ouvindo ? ditado.current?.parar() : revisar(texto)} className="btn-primary w-full py-4 disabled:opacity-40">{ouvindo ? "Pronto" : destino === "nota" ? "Criar nota" : "Continuar"}</button>
+            <button disabled={fechando && ouvindo || !ouvindo && !texto.trim()} onClick={() => ouvindo ? encerrarFala() : revisar(texto)} className="btn-primary w-full py-4 disabled:opacity-40">{ouvindo ? "Pronto" : destino === "nota" ? "Criar nota" : "Continuar"}</button>
           )}
           {fase === "revisao" && (
             <button onClick={salvar} className="btn-primary w-full py-4 flex items-center justify-center gap-2">

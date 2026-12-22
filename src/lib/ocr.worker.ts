@@ -1,23 +1,11 @@
 import * as ort from "onnxruntime-web/wasm";
+import { baixar } from "./baixar";
 import { lerImagem, type Imagem, type Modelo } from "./ocr";
 
 // Um worker por sessão do app: o modelo carrega uma vez e as próximas fotos
 // saem em segundos.
 type Pedido = { id: number; img?: Imagem };
 const manda = (m: object) => (self as unknown as Worker).postMessage(m);
-
-async function baixar(nome: string, passo: (n: number) => void): Promise<ArrayBuffer> {
-  const r = await fetch(`/ocr/${nome}`);
-  if (!r.ok || !r.body) throw new Error(`leitor: ${nome} ${r.status}`);
-  const conta = new TransformStream<Uint8Array, Uint8Array>({
-    transform(c, ctl) { passo(c.byteLength); ctl.enqueue(c); },
-  });
-  const b = await new Response(r.body.pipeThrough(conta)).arrayBuffer();
-  // Pelo conteúdo, não pelo nome: há servidor que já entrega o .gz aberto.
-  const [m, n] = new Uint8Array(b, 0, 2);
-  return m === 0x1f && n === 0x8b
-    ? new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer() : b;
-}
 
 let pronto: Promise<{ det: Modelo; rec: Modelo; letras: string[] }> | undefined;
 const TOTAL = 17e6;
@@ -26,7 +14,7 @@ function carregar() {
   const passo = (n: number) => { lido += n; manda({ baixando: Math.min(1, lido / TOTAL) }); };
   return pronto ??= (async () => {
     const [wasm, d, r, letras] = await Promise.all([
-      baixar("motor-1.wasm.gz", passo), baixar("detector-1.onnx", passo), baixar("letras-1.onnx", passo),
+      baixar("/ocr/motor-1.wasm.gz", passo), baixar("/ocr/detector-1.onnx", passo), baixar("/ocr/letras-1.onnx", passo),
       fetch("/ocr/letras-1.json").then(x => x.json() as Promise<string[]>),
     ]);
     ort.env.wasm.wasmBinary = wasm;

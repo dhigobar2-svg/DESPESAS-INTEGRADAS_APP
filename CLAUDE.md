@@ -372,10 +372,18 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
 - **Quick entry** (`LancamentoRapido.tsx`): voice or photo/screenshot → text → draft in
   `lib/interpretar.ts` (pure, tested) → the user always confirms before saving. Fields the
   parser is unsure of go in `conferir` and the form asks for a check; never guess silently.
-- **Voice** (`lib/ditado.ts`): iPhone speech recognition may hang without any event and never
-  ends while there is background noise. So: every wait has a deadline (`PRAZOS`), each session
-  uses a new recognizer after the previous one is released, only one is alive at a time, and
-  the end is decided by the TEXT standing still, never by silence. Keep it that way.
+- **Voice on iPhone is our own** (`lib/escuta.ts` + `lib/voz.worker.ts`): iOS 27 speech
+  recognition works only the first time and then opens the mic but receives silence, with no
+  error (WebKit 326069). So on iOS never call `SpeechRecognition`: we record with
+  `getUserMedia` and transcribe on device (Citrinet, `modelos-voz/`, published to `/voz` by
+  `scripts/copiar-ocr.mjs`, 24 MB once, cached by name). Digital silence for 2.5 s reopens the
+  mic. The level bar and live text must stay: they show the person they are being heard.
+- `lib/decodificar.ts` turns model output into text with a lexicon (numbers, expense words,
+  names already used in this app) and number grammar. Add new expense words to `DO_APP`,
+  foreign brand names to `SOA_COMO`.
+- **Voice elsewhere** (`lib/ditado.ts`): browser recognizer, with deadlines (`PRAZOS`), a new
+  recognizer per session and the end decided by the TEXT standing still, never by silence.
+  If it hangs, `LancamentoRapido` switches to our own.
 - **Photo reader** (`lib/ocr.ts` in a Web Worker, `lib/leitorFoto.ts`): PP-OCRv5 ONNX models in
   `modelos-ocr/`, run on device with onnxruntime-web; images are never uploaded or stored. Finds the text, crops and straightens
   the receipt, detects again on the crop (in overlapping vertical chunks, scaled by letter
@@ -390,7 +398,7 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
   iOS zoom in and stay there. `maximum-scale=1` is added on iOS only (pinch still works).
 - **iPhone microphone permission** is not kept between launches of a Home Screen app and there
   is no setting for it. So never reload the page needlessly (a notification tap posts
-  `{tipo:"abrir"}` to the open app) and offer the keyboard's microphone (`voz_teclado`).
+  `{tipo:"abrir"}` to the open app). The keyboard's microphone is offered per use, never remembered.
 - **One inclusion bar everywhere** (`BotoesRapidos`: Falar · Foto · Digitar): Home, Visão
   Geral, Despesas, Entradas, Notas. No floating "+" buttons. The photo input has no
   `capture`, so the phone offers library, camera and files in one button. Simple lists in

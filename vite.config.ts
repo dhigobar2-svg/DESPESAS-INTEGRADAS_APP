@@ -87,8 +87,8 @@ export default defineConfig(() => {
           // Pré-carrega todo o build, inclusive os chunks das abas lazy — sem
           // isso, abrir "Configurações" offline pela primeira vez quebraria.
           globPatterns: ['**/*.{js,css,html,png,svg,ico,woff,woff2}'],
-          // Leitor de fotos (~16 MB): só baixa quem usa, e fica guardado depois.
-          globIgnores: ['ocr/**', 'sw-extra.js'],
+          // Leitores de foto (~16 MB) e de voz (~24 MB): só baixa quem usa, e fica guardado depois.
+          globIgnores: ['ocr/**', 'voz/**', 'sw-extra.js'],
           // Push e compartilhamento: código nosso dentro do SW gerado.
           importScripts: ['/sw-extra.js'],
           navigateFallback: '/index.html',
@@ -99,7 +99,7 @@ export default defineConfig(() => {
           skipWaiting: true,
           runtimeCaching: [
             {
-              urlPattern: ({url, sameOrigin}) => sameOrigin && url.pathname.startsWith('/ocr/'),
+              urlPattern: ({url, sameOrigin}) => sameOrigin && /^\/(ocr|voz)\//.test(url.pathname),
               handler: 'CacheFirst',
               options: {
                 cacheName: 'leitor-de-fotos-v8',
