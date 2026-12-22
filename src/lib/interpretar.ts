@@ -19,6 +19,8 @@ export interface Rascunho {
   /** "monthly-1", "weekly-1"… no formato do formulário; vazio = não repete. */
   repetir: string;
   notes?: string;
+  /** Campos lidos sem certeza: a tela pede para conferir. */
+  conferir?: ("valor" | "descricao" | "categoria")[];
 }
 
 export interface Contexto {
@@ -244,10 +246,14 @@ function palpites(desc: string, textoTodo: string, ctx: Contexto) {
   };
   const outros = ctx.categories.find(c => /outr|divers|geral/.test(normal(c.name)));
 
+  const sabida = citada?.id
+    ?? (anterior && cats.has(anterior.category_id) ? anterior.category_id : undefined)
+    ?? porPista();
+
   return {
-    category_id: citada?.id
-      ?? (anterior && cats.has(anterior.category_id) ? anterior.category_id : undefined)
-      ?? porPista()
+    // Categoria no chute distorce os gráficos calada: a tela pede confirmação.
+    categoriaCerta: !!sabida || !ctx.categories.length,
+    category_id: sabida
       ?? outros?.id
       ?? maisUsado(ctx.expenses, "category_id", cats)
       ?? ctx.categories[0]?.id ?? "",
@@ -369,6 +375,7 @@ function interpretarTrecho(original: string, ctx: Contexto): Rascunho {
     category_id: g.category_id,
     responsible_id: resp ?? g.responsible_id,
     parcelas, valorEhTotal, repetir, notes,
+    conferir: g.categoriaCerta ? [] : ["categoria"],
   };
 }
 
@@ -435,49 +442,139 @@ export function lerBoleto(texto: string, hoje: string): { value?: number; due_da
   return undefined;
 }
 
-const RUIDO = /^(?:comprovante|recibo|pix|transferencia|pagamento|valor|total|data|hora|cnpj|cpf|agencia|conta|banco|instituicao|chave|id\b|autenticacao|protocolo|cupom|documento|nota fiscal|extrato|nfc-?e|danfe|consumidor|via |sac|ouvidoria|compartilhar|detalhes|qr ?code|item|qtd|codigo|endereco|rua |av[. ]|tel|obrigad|boleto|beneficiario|pagador|r\$)/;
+const RUIDO = /^(?:comprovante|recibo|pix|transferencia|pagamento|valor|total|data|hora|cnpj|cpf|ie\b|im\b|insc|agencia|conta|banco|instituicao|chave|id\b|autenticacao|protocolo|cupom|documento|de consumidor|nota fiscal|extrato|nfc-?e|danfe|consumidor|cliente|\d+a? ?via|via |sac|ouvidoria|compartilhar|detalhes|qr ?code|item|itens|qtd|qtde|codigo|cod\b|endereco|rua |r\. |av[. ]|avenida|rod[. ]|rodovia|travessa|praca|alameda|quadra|loja \d|cep|fone|tel|whats|obrigad|volte sempre|bem.vindo|boleto|beneficiario|pagador|r\$|mesa|garcom|caixa|operador|vendedor|emissao|serie|subtotal|desconto|troco|dinheiro|cartao|credito|debito|visa|master|elo\b|hipercard|amex|cielo|rede\b|stone|getnet|pagseguro|pagbank|sumup|mercado pago|terminal|nsu|aut\b|doc\b|www|http|referencia|vencimento|assinatura|segunda via|homologa|extrato|pedido|senha|venda|parcelad|aprovad|autorizad|simulad)/;
 
 const limparNome = (s: string) =>
   s.replace(/\s{2,}.*$/, "").replace(/\b(?:cnpj|cpf)\b.*$/i, "").replace(/[\d.\/-]{8,}.*$/, "")
     .replace(/^[\s:•\-–—|]+|[\s:•\-–—|.,]+$/g, "").trim();
 
 const titulo = (s: string) => s === s.toUpperCase()
-  ? s.toLowerCase().replace(/(^|\s)(\p{L})(?=\p{L}{2})/gu, (_m, a, b) => a + b.toUpperCase()) : s;
+  ? maiuscula(s.toLowerCase().replace(/(^|\s)(?!d[aeo]s? )(\p{L})(?=\p{L}{2})/gu, (_m, a, b) => a + b.toUpperCase())) : s;
+
+/** "SUPERMERCADO BOM PREÇO LTDA ME" → sem o tipo de empresa, que não ajuda ninguém. */
+const semRazao = (s: string) =>
+  s.replace(/[\s,.-]+(?:ltda|eireli|epp|me|mei|s[./ ]?a|cia)\b\.?(?=[\s.,-]*(?:ltda|eireli|epp|me|mei)?\.?$).*$/i, "").trim() || s;
+
+/** Ramo do negócio: sozinho não identifica a loja, mas confirma que é ela. */
+const RAMO = /super ?mercado|mercad|mercearia|atacad|hortifruti|acougue|padaria|panificadora|confeitaria|restaurante|pizzaria|lanchonete|churrascaria|cantina|\bbar\b|cafe\b|drogaria|farmacia|\bposto\b|combustive|magazine|\blojas?\b|papelaria|livraria|hotel|pousada|clinica|laboratorio|hospital|otica|pet ?shop|oficina|auto pecas|material de construcao|materiais|academia|salao|barbearia|distribuidora|sorveteria|doceria|energia|saneamento/;
+const SO_RAMO = /^(?:(?:super ?mercado|mercado|mercearia|padaria|panificadora|confeitaria|restaurante|pizzaria|lanchonete|bar|drogaria|farmacia|auto|posto|comercio|industria|distribuidora|loja|lojas|alimentos|bebidas|produtos|servicos|varejista|combustiveis|medicamentos|de|da|do|e|em|geral)\b[\s,&-]*)+$/;
+
+/**
+ * Nome do estabelecimento no cabeçalho do cupom. Junta três sinais: vem antes do
+ * CNPJ, costuma ter a letra maior e não é endereço, telefone nem texto fiscal.
+ */
+function nomeDaLoja(linhas: string[], ns: string[], alturas: number[]): { nome: string; certo: boolean } {
+  const iCnpj = ns.findIndex(n => /\bc ?n ?p ?j\b|\d{2}\.?\d{3}\.?\d{3}\/\d{4}/.test(n));
+  // O CNPJ pode vir na mesma linha do nome, ou acima dele.
+  const fim = iCnpj < 0 ? 8 : iCnpj + (iCnpj < 2 ? 4 : 1);
+  const tipica = [...alturas].filter(Boolean).sort((a, b) => a - b)[alturas.filter(Boolean).length >> 1] ?? 0;
+  const cand = linhas.map((l, i) => ({ i, nome: limparNome(l), n: ns[i] }))
+    .filter(({ i, nome, n }) => i < Math.max(fim, 3) && nome.length > 2 && !RUIDO.test(n) && /\p{L}{3}/u.test(nome) &&
+      (nome.match(/\p{L}/gu)?.length ?? 0) > nome.length * 0.6 && !/- ?[a-z]{2}$|\d,\d{2}/.test(n))
+    .map(c => ({ ...c, pontos:
+      (tipica && alturas[c.i] ? Math.min(2, Math.max(0, alturas[c.i] / tipica - 1) * 4) : 0)
+      + (RAMO.test(c.n) ? 1 : 0) + (/\b(?:ltda|eireli|s[./]a)\b/.test(c.n) ? 0.5 : 0)
+      - (/^(?:comercio|industria|companhia|distribuidora) (?:de|e)\b/.test(c.n) ? 1 : 0)
+      + (iCnpj >= 0 && c.i <= iCnpj ? 0.7 : 0) - c.i * 0.35 }))
+    .sort((a, b) => b.pontos - a.pontos);
+  const m = cand[0];
+  if (!m) return { nome: "", certo: false };
+  let nome = m.nome;
+  // Nome quebrado em duas linhas: "PANIFICADORA E CONFEITARIA / PÃO DOURADO".
+  const prox = cand.find(c => c.i === m.i + 1);
+  if (prox && SO_RAMO.test(normal(nome))) nome += ` ${prox.nome}`;
+  return { nome: semRazao(nome), certo: iCnpj >= 0 || RAMO.test(m.n) };
+}
+
+/** Escrita quase igual a uma já lançada: usa a do usuário (corrige letra trocada). */
+function comoJaLancada(nome: string, expenses: Expense[]): string {
+  const a = normal(nome);
+  if (a.length < 5) return nome;
+  for (const d of new Set(expenses.map(e => (e.description ?? "").trim()))) {
+    const b = normal(d);
+    if (Math.abs(a.length - b.length) > 3 || b.length < 5) continue;
+    let ant = Array.from({ length: b.length + 1 }, (_, k) => k);
+    for (let i = 1; i <= a.length; i++) {
+      const at = [i];
+      for (let j = 1; j <= b.length; j++) at[j] = Math.min(ant[j] + 1, at[j - 1] + 1, ant[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      ant = at;
+    }
+    if (ant[b.length] <= Math.floor(Math.max(a.length, b.length) * 0.15)) return d;
+  }
+  return nome;
+}
+
+const PAGOU: [RegExp, string][] = [
+  [/cartao (?:de )?credito|\bcredito\b(?! consignado)/, "Cartão de crédito"], [/cartao (?:de )?debito|\bdebito\b/, "Débito"],
+  [/\bpix\b/, "Pix"], [/\bdinheiro\b/, "Dinheiro"],
+];
+
+/** Itens do cupom, para o detalhamento: "Arroz Tipo 1 5kg, Feijão Carioca". */
+function itensDoCupom(linhas: string[], ns: string[]): string[] {
+  const fim = ns.findIndex((n, i) => i > 2 && /sub ?total|valor total|^total|total de itens|valor a pagar/.test(n));
+  if (fim < 0) return [];
+  return linhas.slice(0, fim).flatMap((l, i) => {
+    if (RUIDO.test(ns[i]) || !/\d[,.]\d{2}\b/.test(l)) return [];
+    const nome = l.replace(/^[\d\s.*#-]+(?=\p{L})/u, "")
+      .replace(/\s+(?:\d+(?:[.,]\d+)?\s*)?(?:(?:un|und|kg|pc|pct|cx|lt|l|g)\b\s*)?(?:[x×*]\s*)?(?:r\$\s*)?\d+[.,]\d{2,3}\b.*$/i, "")
+      .replace(/\s+\d+(?:\s*(?:un|und|kg|pc|x|×))?$/i, "").replace(/[\s.,:*-]+$/, "").trim();
+    return /\p{L}{3}/u.test(nome) ? [titulo(nome)] : [];
+  });
+}
+
+/** Linha de uma foto, com o tamanho da letra e a certeza da leitura (0 a 1). */
+export interface LinhaLida { texto: string; altura?: number; confianca?: number }
 
 /** Interpreta o texto lido de um comprovante, cupom, boleto ou aviso do banco. */
-export function interpretarRecibo(texto: string, ctx: Contexto): Rascunho {
-  const linhas = texto.normalize("NFC").split(/\n+/).map(l => l.trim()).filter(Boolean);
+export function interpretarRecibo(lido: string | LinhaLida[], ctx: Contexto): Rascunho {
+  const fonte: LinhaLida[] = (typeof lido === "string" ? lido.split(/\n+/).map(texto => ({ texto })) : lido)
+    .map(l => ({ ...l, texto: l.texto.normalize("NFC").trim() })).filter(l => l.texto);
+  const linhas = fonte.map(l => l.texto), texto = linhas.join("\n");
   const ns = linhas.map(normal);
   const tudo = ns.join("\n");
   const boleto = lerBoleto(texto, ctx.hoje);
 
   // ── Valor ──
-  const DIN = /(?:r ?[$s5] ?)?(\d{1,3}(?:[. ]\d{3})+,\d{2}|\d+,\d{2})\b/g;
-  const valores = (s: string) => [...s.matchAll(DIN)].map(m => paraNumero(m[1].replace(/ /g, "."))).filter(v => v > 0);
-  let value = boleto?.value;
+  const DIN = /(\d{1,3}(?:\.\d{3})+ ?, ?\d{2}|\d+ ?, ?\d{2})(?!\d)/g;
+  // Sem vírgula nenhuma na linha, o ponto pode ser a vírgula mal lida.
+  const DIN_PONTO = /(?<![\d./-])(\d+\.\d{2})(?![\d./-])/g;
+  const valores = (s: string) => {
+    const v = [...s.matchAll(DIN)];
+    return (v.length ? v : [...s.matchAll(DIN_PONTO)]).map(m => paraNumero(m[1].replace(/ /g, ""))).filter(x => x > 0);
+  };
+  let value = boleto?.value, duvidaValor = false;
+  // Do mais específico para o mais vago: "a pagar" já vem com o desconto.
   const ROTULOS = [
-    /valor (?:total|pago|a pagar|do documento|cobrado|da compra|do pagamento|da transferencia|do pix)|total (?:a pagar|pago|geral|da compra|r\$|da fatura)|valor r\$/,
-    /\b(?:no )?valor\b(?! (?:unit|un\b|do desconto|troco))/,
-    /\btotal\b(?! (?:de itens|de tributos|itens|desconto))/,
+    /(?:valor|total) (?:a pagar|cobrado|liquido)|valor (?:do documento|da compra|do pagamento|da transferencia|do pix)|total da (?:compra|fatura)/,
+    /valor (?:total|pago)|total (?:pago|geral|r[$s5])|valor r[$s5]/,
+    /\btotal\b/,
+    /\b(?:no )?valor\b(?! (?:unit|un\b))/,
   ];
   for (const rot of ROTULOS) {
     if (value) break;
     for (let i = 0; i < ns.length && !value; i++) {
       const m = rot.exec(ns[i]);
-      if (!m || /subtotal|tribut|desconto|troco/.test(ns[i])) continue;
+      if (!m || /sub ?total|tribut|imposto|desconto|troco|unit|total de itens|total itens|descricao|forma de/.test(ns[i])) continue;
       // Na mesma linha, depois do rótulo; senão, na linha seguinte.
-      const v = valores(ns[i].slice(m.index)); const w = v.length ? v : valores(ns[i + 1] ?? "");
-      if (w.length) value = w[0];
+      let k = i, v = valores(ns[i].slice(m.index));
+      if (!v.length && !/desconto|troco|tribut/.test(ns[i + 1] ?? "")) { k = i + 1; v = valores(ns[k] ?? ""); }
+      // Rótulo e valor em colunas: "VENCIMENTO  TOTAL A PAGAR" / "05/01  R$ 243,18".
+      if (v.length) { value = v[v.length - 1]; duvidaValor = (fonte[k].confianca ?? 1) < 0.8; }
     }
   }
   if (!value) {
-    const comCifrao = [...tudo.matchAll(/r ?[$s] ?(\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2})/g)].map(m => paraNumero(m[1]));
-    const todos = comCifrao.length ? comCifrao : valores(tudo);
-    if (todos.length) value = Math.max(...todos);
+    const comCifrao = ns.flatMap(n => [...n.matchAll(/r ?[$s] ?(\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2})/g)].map(m => paraNumero(m[1])));
+    const todos = comCifrao.length ? comCifrao : ns.flatMap(valores);
+    // Dinheiro entregue menos o troco é o que foi gasto.
+    const de = (re: RegExp) => { const k = ns.findIndex(n => re.test(n)); return k < 0 ? 0 : valores(ns[k])[0] ?? 0; };
+    const troco = de(/\btroco\b/), entregue = de(/\bdinheiro\b|valor recebido/);
+    if (troco && entregue > troco) value = Math.round((entregue - troco) * 100) / 100;
+    else if (todos.length) value = Math.max(...todos);
+    duvidaValor = comCifrao.length !== 1;
   }
 
   // ── Situação ──
-  const jaPago = /comprovante|pagamento (?:realizado|efetuado|aprovado|concluido)|pix (?:enviado|realizado)|transferencia (?:realizada|enviada)|voce (?:pagou|enviou|transferiu)|compra (?:aprovada|realizada|no)|cupom fiscal|nfc-?e|\bpago\b|valor pago|debito aprovad/.test(tudo);
+  const jaPago = /comprovante|pagamento (?:realizado|efetuado|aprovado|concluido)|pix (?:enviado|realizado)|transferencia (?:realizada|enviada)|voce (?:pagou|enviou|transferiu)|compra (?:aprovada|realizada|no)|cupom|nfc-?e|consumidor eletronic|\btroco\b|via (?:do )?(?:cliente|estabelecimento)|\bpago\b|valor pago|debito aprovad/.test(tudo);
   const aPagar = !ctx.entrada && !jaPago && (!!boleto || /vencimento|vence|boleto|fatura|pagar ate|beneficiario|total a pagar/.test(tudo));
 
   // ── Datas ──
@@ -527,17 +624,35 @@ export function interpretarRecibo(texto: string, ctx: Contexto): Rascunho {
       if (c.length > 2 && /\p{L}{3}/u.test(c) && !RUIDO.test(normal(c))) { description = c; break; }
     }
   }
+  let duvidaNome = false;
   if (!description) {
-    // Cupom: o nome da loja costuma ser a primeira linha "de verdade".
-    description = linhas.map(limparNome).find((l, i) =>
-      l.length > 3 && /\p{L}{3,}/u.test(l) && !RUIDO.test(ns[i]) &&
-      (l.match(/\p{L}/gu)?.length ?? 0) > l.length * 0.6) ?? "";
+    const loja = nomeDaLoja(linhas, ns, fonte.map(l => l.altura ?? 0));
+    description = loja.nome;
+    duvidaNome = !loja.certo;
   }
-  description = titulo(description).slice(0, 60);
+  description = comoJaLancada(titulo(semRazao(description)).slice(0, 60), ctx.expenses);
 
-  const mp = /\b(?:em |parcelad[ao] em )?(\d{1,2}) ?x\b(?: (?:de )?(?:r\$ ?)?(\d+,\d{2}))?/.exec(tudo);
-  const n = mp ? Number(mp[1]) : 1;
-  const parcelas = n >= 2 && n <= 24 && (!!mp![2] || /parcel|credito/.test(tudo)) ? n : 1;
+  // Parcelas: só com sinal claro. "2 x 6,00" num item é quantidade, não parcela.
+  let parcelas = 1;
+  for (const n of ns) {
+    const m = /\b(\d{1,2}) ?[x×]\b(?: ?(?:de )?(?:r ?[$s] ?)?(\d+,\d{2}))?/.exec(n)
+      ?? /\b(\d{1,2}) (?:parcelas|vezes)\b(?: de (?:r ?[$s] ?)?(\d+,\d{2}))?/.exec(n);
+    const q = m ? Number(m[1]) : 0;
+    if (q < 2 || q > 24) continue;
+    const bate = !!m![2] && !!value && Math.abs(q * paraNumero(m![2]) - value) < q * 0.02 + 0.01;
+    if (bate || /parcel|sem juros|vezes/.test(n)) { parcelas = q; break; }
+  }
+
+  const itens = ctx.entrada ? [] : itensDoCupom(linhas, ns);
+  const meio = ctx.entrada || aPagar ? undefined : PAGOU.find(([re]) => re.test(tudo))?.[1];
+  const notes = [
+    itens.slice(0, 6).join(", ") + (itens.length > 6 ? ` e mais ${itens.length - 6}` : ""), meio,
+  ].filter(Boolean).join(" · ").slice(0, 300) || undefined;
+  const g = palpites(description, `${itens.join(" ")} ${tudo}`, ctx);
+  const conferir: Rascunho["conferir"] = [
+    ...(g.categoriaCerta ? [] : ["categoria" as const]),
+    ...(duvidaNome && description ? ["descricao" as const] : []), ...(duvidaValor && value ? ["valor" as const] : []),
+  ];
 
   const vencimento = due ?? data ?? ctx.hoje;
   return {
@@ -545,7 +660,7 @@ export function interpretarRecibo(texto: string, ctx: Contexto): Rascunho {
     date: data ?? ctx.hoje,
     due_date: aPagar ? vencimento : data ?? ctx.hoje,
     paid: aPagar || parcelas > 1 ? 0 : 1,
-    ...palpites(description, tudo, ctx),
-    parcelas, valorEhTotal: true, repetir: "",
+    category_id: g.category_id, responsible_id: g.responsible_id,
+    parcelas, valorEhTotal: true, repetir: "", notes, conferir,
   };
 }

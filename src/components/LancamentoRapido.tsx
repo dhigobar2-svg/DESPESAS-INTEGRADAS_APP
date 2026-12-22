@@ -4,7 +4,9 @@ import { motion } from "motion/react";
 import { AlertTriangle, Camera, Check, Loader2, Mic, Plus, Square, Trash2, X } from "lucide-react";
 import { useData } from "../context/DataContext";
 import type { Expense, Income, RecurringExpense, RecurringIncome } from "../types";
+import { ditar, reconhecimentoDoNavegador, type Ditado, type MotivoFim } from "../lib/ditado";
 import { interpretarFala, interpretarRecibo, type Rascunho } from "../lib/interpretar";
+import { aquecer, lerFotos } from "../lib/leitorFoto";
 import { cn, formatCurrency, generateId, gerarParcelas } from "../lib/utils";
 import CurrencyInput from "./CurrencyInput";
 import { FREQUENCIAS, partesFrequencia } from "./ExpenseModal";
@@ -34,7 +36,8 @@ export function BotoesRapidos({ onRapido, onManual }: {
       <button className={estilo} onClick={() => onRapido({ tipo: "voz" })}>
         <span className={cn(ICONE_INCLUIR, "bg-emerald-600")}><Mic size={20} /></span> Falar
       </button>
-      <label className={estilo}>
+      {/* O leitor carrega enquanto a pessoa ainda enquadra a foto. */}
+      <label className={estilo} onClick={aquecer}>
         <span className={cn(ICONE_INCLUIR, "bg-blue-600")}><Camera size={20} /></span> Foto
         <input type="file" accept="image/*" multiple className="sr-only" aria-label="Foto ou print"
           onChange={e => {
@@ -59,26 +62,15 @@ export function BotaoIncluir({ rotulo, onClick }: { rotulo: string; onClick: () 
   );
 }
 
-// ─── Reconhecimento de fala do navegador ──────────────────────────────────────
+// ─── Ditado ───────────────────────────────────────────────────────────────────
 
-interface Reconhecedor {
-  lang: string; interimResults: boolean; continuous: boolean;
-  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror:  ((e: { error: string }) => void) | null;
-  onend:    (() => void) | null;
-  start(): void; stop(): void; abort(): void;
-}
-const Reconhecimento = (): (new () => Reconhecedor) | undefined => {
-  const w = window as unknown as Record<string, new () => Reconhecedor>;
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition;
-};
-
-const ERRO_FALA: Record<string, string> = {
-  "not-allowed": "O microfone está bloqueado para este app. Libere a permissão ou use o microfone do teclado no campo abaixo.",
-  "service-not-allowed": "O ditado não está disponível aqui. Toque no campo abaixo e use o microfone do teclado.",
-  "audio-capture": "Não encontrei o microfone deste aparelho.",
-  "network": "O ditado precisa de internet. Escreva no campo abaixo ou tente de novo.",
-  "no-speech": "Não ouvi nada. Toque no microfone e fale de novo.",
+const AVISO_FALA: Partial<Record<MotivoFim, string>> = {
+  "bloqueado":     "O microfone está bloqueado para este app. Libere a permissão nos Ajustes ou use o microfone do teclado no campo abaixo.",
+  "indisponivel":  "O ditado não está disponível aqui. Toque no campo abaixo e use o microfone do teclado.",
+  "sem-microfone": "Outro app está usando o microfone. Feche-o e toque para falar de novo.",
+  "sem-internet":  "O ditado precisa de internet. Escreva no campo abaixo ou tente de novo.",
+  "nada-ouvido":   "Não ouvi nada. Aproxime o celular e toque para falar de novo, ou use o microfone do teclado no campo abaixo.",
+  "travou":        "O microfone não respondeu. Toque para falar de novo, ou use o microfone do teclado no campo abaixo.",
 };
 
 // ─── Tela ─────────────────────────────────────────────────────────────────────
@@ -95,6 +87,11 @@ const TEXTOS = {
     dica: "O que você disser vira o texto de uma nova nota." },
 };
 
+const Confira = ({ texto = "Leitura incerta: confira" }: { texto?: string }) =>
+  <span className="text-[11px] font-bold text-amber-700">{texto}</span>;
+
+const FALTA_VALOR = "Faltou o valor. Toque no microfone e diga só quanto foi, ou complete no campo abaixo.";
+
 export default function LancamentoRapido({ entrada, onClose, destino = "despesa", onTexto }: {
   entrada: EntradaRapida; onClose: () => void;
   destino?: "despesa" | "entrada" | "nota";
@@ -110,7 +107,9 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
   const [progresso, setProgresso] = useState(0);
   const [itens,     setItens]     = useState<Item[]>([]);
   const [tentou,    setTentou]    = useState(false);
-  const rec     = useRef<Reconhecedor | null>(null);
+  const [baixando,  setBaixando]  = useState(false);
+  const [ouvido,    setOuvido]    = useState("");
+  const ditado  = useRef<Ditado | null>(null);
   const textoRef = useRef(texto);
   textoRef.current = texto;
 
@@ -129,34 +128,36 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
   const revisar = (t: string) => {
     if (destino === "nota") { onTexto?.(t.trim()); onClose(); return; }
     const novos = interpretarFala(t, ctx).map(comId);
-    if (!novos.length) { setAviso("Diga o que foi e o valor. Ex.: “mercado, 52 reais”."); return; }
+    if (!novos.length) { setAviso(FALTA_VALOR); return; }
     setItens(prev => [...prev, ...novos]);
+    setOuvido(t.trim());
     setTexto("");
     setAviso("");
     setFase("revisao");
   };
 
   const ouvir = () => {
-    const R = Reconhecimento();
-    if (!R) { setAviso("Toque no campo abaixo e use o microfone do teclado para ditar."); return; }
-    rec.current?.abort();
-    const r = new R();
-    const antes = textoRef.current.trim();
-    let deuErro = false;
-    r.lang = "pt-BR"; r.interimResults = true;
-    // `continuous` repete trechos no Android; uma frase por vez é confiável.
-    r.continuous = false;
-    r.onresult = e => setTexto([antes, Array.from(e.results).map(x => x[0].transcript).join(" ").trim()].filter(Boolean).join(", "));
-    r.onerror  = e => { deuErro = true; if (e.error !== "aborted") setAviso(ERRO_FALA[e.error] ?? "O ditado falhou. Tente de novo ou escreva abaixo."); };
-    r.onend    = () => {
-      if (rec.current !== r) return;
-      rec.current = null;
-      setOuvindo(false);
-      if (!deuErro && textoRef.current.trim() !== antes) revisar(textoRef.current);
-    };
-    rec.current = r;
+    const Classe = reconhecimentoDoNavegador();
+    if (!Classe) { setAviso("Toque no campo abaixo e use o microfone do teclado para ditar."); return; }
+    ditado.current?.cancelar();
     setAviso("");
-    try { r.start(); setOuvindo(true); } catch { setOuvindo(false); }
+    setOuvindo(true);
+    ditado.current = ditar({
+      Classe, inicial: textoRef.current,
+      // Nota aceita qualquer texto; lançamento precisa ter valor e descrição.
+      basta: t => destino === "nota" ? !!t
+        : interpretarFala(t, ctx).some(r => r.value !== undefined && !!r.description),
+      primeiraVez: !localStorage.getItem("ditado_ok"),
+      aoOuvir: t => { setTexto(t); localStorage.setItem("ditado_ok", "1"); },
+      aoTerminar: (t, motivo) => {
+        ditado.current = null;
+        setOuvindo(false);
+        if (motivo === "completo") { revisar(t); return; }
+        setAviso(AVISO_FALA[motivo] ?? (!t ? AVISO_FALA["nada-ouvido"]!
+          : interpretarFala(t, ctx).some(r => r.value !== undefined) ? "Faltou dizer o que foi. Toque no microfone e complete."
+          : FALTA_VALOR));
+      },
+    });
   };
 
   // Uma vez por abertura; a referência evita repetir no StrictMode.
@@ -167,14 +168,14 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
       if (entrada.tipo === "voz") ouvir();
       if (entrada.tipo === "texto") { setItens([comId(interpretarRecibo(entrada.texto, ctx))]); setFase("revisao"); }
       if (entrada.tipo === "arquivos") {
-        import("../lib/leitorFoto").then(m => m.lerFotos(entrada.arquivos, setProgresso)).then(textos => {
+        lerFotos(entrada.arquivos, (p, b) => { setProgresso(p); setBaixando(!!b); }).then(textos => {
           if (destino === "nota") {
-            const t = textos.map(x => x.trim()).filter(Boolean).join("\n\n");
+            const t = textos.map(ls => ls.map(l => l.texto).join("\n")).filter(Boolean).join("\n\n");
             if (!t) addToast("info", "Não encontrei texto nessa imagem.");
             onTexto?.(t); onClose(); return;
           }
-          const lidos = textos.map((t, i) => comId(interpretarRecibo(i === 0 && entrada.texto ? `${entrada.texto}\n${t}` : t, ctx)));
-          if (lidos.some(x => x.value === undefined)) setAviso("Não consegui ler o valor na imagem. Complete o que faltou.");
+          const lidos = textos.map((t, i) => comId(interpretarRecibo(i === 0 && entrada.texto ? [{ texto: entrada.texto }, ...t] : t, ctx)));
+          if (lidos.some(x => x.value === undefined)) setAviso("Não consegui ler o valor nessa imagem. Complete o que faltou ou tire outra foto, com o cupom inteiro e bem iluminado.");
           setItens(lidos);
           setFase("revisao");
         }).catch(err => {
@@ -190,7 +191,19 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => () => { const r = rec.current; rec.current = null; r?.abort(); }, []);
+  // Solta o microfone ao fechar e quando o app vai para o segundo plano: o
+  // iPhone derruba a sessão calado, e a próxima tentativa nasceria travada.
+  useEffect(() => {
+    const largar = () => {
+      if (document.visibilityState !== "hidden" || !ditado.current) return;
+      ditado.current.cancelar(); ditado.current = null; setOuvindo(false);
+    };
+    document.addEventListener("visibilitychange", largar);
+    return () => {
+      document.removeEventListener("visibilitychange", largar);
+      ditado.current?.cancelar(); ditado.current = null;
+    };
+  }, []);
 
   const mudar = (id: string, p: Partial<Item>) => setItens(prev => prev.map(i => i.id === id ? { ...i, ...p } : i));
   const falta = (i: Item) => !i.description.trim() || !i.value || i.value <= 0 || !i.due_date;
@@ -276,20 +289,22 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
               <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
                 <div className="h-full bg-emerald-500 transition-all" style={{ width: `${Math.max(5, progresso * 100)}%` }} />
               </div>
+              <p className="text-sm font-bold text-slate-600">{baixando ? "Preparando o leitor (só na primeira vez)…" : "Lendo os dados…"}</p>
               <p className="text-xs text-slate-500">A leitura é feita no próprio celular; a imagem não é enviada nem guardada.</p>
             </div>
           )}
 
           {fase === "captura" && (
             <>
-              <button onClick={() => ouvindo ? rec.current?.stop() : ouvir()}
+              <button onClick={() => ouvindo ? ditado.current?.parar() : ouvir()}
                 aria-label={ouvindo ? "Parar de ouvir" : "Começar a falar"}
                 className={cn("mx-auto w-24 h-24 rounded-full text-white flex items-center justify-center shadow-xl transition-all active:scale-95",
                   ouvindo ? "bg-red-500 animate-pulse" : "bg-emerald-600")}>
                 {ouvindo ? <Square size={32} /> : <Mic size={38} />}
               </button>
-              <p className="text-center text-sm font-bold text-slate-600">{ouvindo ? "Ouvindo…" : "Toque para falar"}</p>
-              <textarea value={texto} onChange={e => setTexto(e.target.value)} rows={3} className="input resize-none"
+              <p className="text-center text-sm font-bold text-slate-600">{ouvindo ? (texto ? "Ouvindo… toque em Pronto quando acabar" : "Ouvindo… pode falar") : "Toque para falar"}</p>
+              <textarea value={texto} onChange={e => setTexto(e.target.value)}
+                onFocus={() => { ditado.current?.cancelar(); ditado.current = null; setOuvindo(false); }} rows={3} className="input resize-none"
                 aria-label="O que foi dito" placeholder={T.exemplo} />
               <p className="text-xs text-slate-500 leading-relaxed">
                 {T.dica}
@@ -297,13 +312,18 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
             </>
           )}
 
+          {fase === "revisao" && ouvido && (
+            <p className="text-[12px] text-slate-500">Ouvi: “{ouvido}”</p>
+          )}
           {fase === "revisao" && itens.map((i, idx) => (
             <div key={i.id} className="rounded-2xl border border-slate-200 p-4 space-y-3">
               <div className="flex gap-2">
                 <div className="flex-1 min-w-0">
                   <label className="label" htmlFor={`d-${i.id}`}>Descrição</label>
                   <input id={`d-${i.id}`} className={cn("input", tentou && !i.description.trim() && "border-red-400")}
-                    value={i.description} placeholder="O que foi?" onChange={e => mudar(i.id, { description: e.target.value })} />
+                    value={i.description} placeholder="O que foi?"
+                    onChange={e => mudar(i.id, { description: e.target.value, conferir: i.conferir?.filter(c => c !== "descricao") })} />
+                  {i.conferir?.includes("descricao") && <Confira />}
                 </div>
                 {itens.length > 1 && (
                   <button onClick={() => setItens(p => p.filter(x => x.id !== i.id))} aria-label={`Remover item ${idx + 1}`}
@@ -313,8 +333,9 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
               <div className="grid grid-cols-2 gap-3">
                 <div className="min-w-0">
                   <span className="label">{i.parcelas > 1 ? (i.valorEhTotal ? "Valor total" : "Valor da parcela") : "Valor (R$)"}</span>
-                  <CurrencyInput value={i.value} onChange={v => mudar(i.id, { value: v })}
+                  <CurrencyInput value={i.value} onChange={v => mudar(i.id, { value: v, conferir: i.conferir?.filter(c => c !== "valor") })}
                     className={cn("font-black", (!i.value || i.value <= 0) && "border-amber-400")} />
+                  {i.conferir?.includes("valor") && <Confira />}
                 </div>
                 <div className="min-w-0">
                   <label className="label" htmlFor={`v-${i.id}`}>{ehEntrada || i.paid ? "Data" : "Vencimento"}</label>
@@ -323,10 +344,12 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
                 </div>
                 <div className="min-w-0">
                   <label className="label" htmlFor={`c-${i.id}`}>{ehEntrada ? "Tipo" : "Categoria"}</label>
-                  <select id={`c-${i.id}`} className="input" value={i.category_id} onChange={e => mudar(i.id, { category_id: e.target.value })}>
+                  <select id={`c-${i.id}`} className="input" value={i.category_id}
+                    onChange={e => mudar(i.id, { category_id: e.target.value, conferir: i.conferir?.filter(c => c !== "categoria") })}>
                     {!opcoes.length && <option value="">Outro</option>}
                     {opcoes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
+                  {i.conferir?.includes("categoria") && <Confira texto="Escolha a mais adequada" />}
                 </div>
                 <div className="min-w-0">
                   <label className="label" htmlFor={`r-${i.id}`}>Responsável</label>
@@ -352,6 +375,13 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
                   </select>
                 </div>
               </div>
+              {entrada.tipo !== "voz" && (
+                <div>
+                  <label className="label" htmlFor={`n-${i.id}`}>Detalhes</label>
+                  <textarea id={`n-${i.id}`} rows={2} className="input resize-none text-sm" value={i.notes ?? ""}
+                    placeholder="Itens, forma de pagamento…" onChange={e => mudar(i.id, { notes: e.target.value })} />
+                </div>
+              )}
               {ehEntrada ? i.due_date > hoje && (
                 <p className="text-[12px] font-bold text-violet-700 bg-violet-50 rounded-xl px-3 py-2">
                   A receber: só entra no saldo em {i.due_date.split("-").reverse().join("/")}.
@@ -378,7 +408,7 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
 
         <div className="p-5 pt-3 border-t border-slate-100" style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)" }}>
           {fase === "captura" && (
-            <button disabled={!texto.trim() || ouvindo} onClick={() => revisar(texto)} className="btn-primary w-full py-4 disabled:opacity-40">{destino === "nota" ? "Criar nota" : "Continuar"}</button>
+            <button disabled={!texto.trim()} onClick={() => ouvindo ? ditado.current?.parar() : revisar(texto)} className="btn-primary w-full py-4 disabled:opacity-40">{ouvindo ? "Pronto" : destino === "nota" ? "Criar nota" : "Continuar"}</button>
           )}
           {fase === "revisao" && (
             <button onClick={salvar} className="btn-primary w-full py-4 flex items-center justify-center gap-2">

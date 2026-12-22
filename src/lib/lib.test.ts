@@ -103,7 +103,7 @@ test("fala: parcelas, repetição, pagamento e responsável", () => {
 });
 test("comprovante Pix, aviso de cartão, cupom e conta", () => {
   const pix = interpretarRecibo("Comprovante de transferência\n20 DEZ 2026 - 14:32:10\nValor\nR$ 1.250,00\nTipo de transferência\nPix\nDestino\nNome\nPADARIA PAO QUENTE LTDA\nCNPJ 12.345.678/0001-90\nInstituição NU PAGAMENTOS", ctx);
-  assert.deepEqual([pix.description, pix.value, pix.date, pix.paid, pix.category_id], ["Padaria Pao Quente Ltda", 1250, "2026-12-20", 1, "1"]);
+  assert.deepEqual([pix.description, pix.value, pix.date, pix.paid, pix.category_id], ["Padaria Pao Quente", 1250, "2026-12-20", 1, "1"]);
   const sms = interpretarRecibo("Nubank: Compra aprovada no valor de R$ 52,90 em POSTO SHELL no dia 21/12/2026", ctx);
   assert.deepEqual([sms.description, sms.value, sms.date, sms.category_id], ["Posto Shell", 52.9, "2026-12-21", "2"]);
   const cupom = interpretarRecibo("SUPERMERCADO BOM PRECO\nCNPJ: 12.345.678/0001-90\nCUPOM FISCAL ELETRONICO\n1 ARROZ 5KG 25,90\n2 LEITE 1L 6,10\nSUBTOTAL 32,00\nDESCONTO 2,00\nTOTAL R$ 30,00\nDINHEIRO 50,00\nTROCO 20,00\n19/12/2026 10:11", ctx);
@@ -138,4 +138,25 @@ test("entrada por fala e por comprovante", () => {
   const r = interpretarRecibo("Pix recebido\nValor R$ 250,00\n20/12/2026\nDe\nMaria da Silva\nPara\nAna Souza", c);
   assert.deepEqual([r.description, r.value, r.due_date], ["Maria da Silva", 250, "2026-12-20"]);
   assert.equal(interpretarRecibo("Você recebeu um Pix de R$ 80,00 de JOÃO LIMA em 21/12/2026", c).description, "João Lima");
+});
+
+test("cupom: desconto, loja no cabeçalho, itens e quantidade que não é parcela", () => {
+  const c = interpretarRecibo([
+    { texto: "PANIFICADORA E CONFEITARIA", altura: 30 }, { texto: "PÃO DOURADO LTDA ME", altura: 30 },
+    { texto: "CNPJ: 33.444.555/0001-22", altura: 30 }, { texto: "RUA DO COMÉRCIO 45", altura: 30 },
+    { texto: "QUEIJO MINAS  0,200 × 49,90 9,98", altura: 30 }, { texto: "CAFÉ EXPRESSO  2 x 6,00 12,00", altura: 30 },
+    { texto: "VALOR TOTAL R$  21,98", altura: 30 }, { texto: "DESCONTO R$  1,98", altura: 30 },
+    { texto: "VALOR A PAGAR R$  20,00", altura: 30, confianca: 0.7 }, { texto: "FORMA DE PAGAMENTO  VALOR PAGO", altura: 30 },
+    { texto: "CARTÃO DE CRÉDITO  20,00", altura: 30 }, { texto: "21/12/2026 07:05", altura: 30 }], ctx);
+  assert.deepEqual([c.description, c.value, c.date, c.parcelas, c.paid, c.notes, c.conferir],
+    ["Panificadora e Confeitaria Pão Dourado", 20, "2026-12-21", 1, 1, "Queijo Minas, Café Expresso · Cartão de crédito", ["valor"]]);
+  const loja = interpretarRecibo([{ texto: "COMPROVANTE DE VENDA", altura: 20 }, { texto: "RENNER", altura: 50 },
+    { texto: "LOJAS RENNER S.A.", altura: 22 }, { texto: "3x R$ 119,90", altura: 22 }, { texto: "VALOR R$ 359,70", altura: 22 }], ctx);
+  assert.deepEqual([loja.description, loja.value, loja.parcelas], ["Renner", 359.7, 3]);
+  const dinheiro = interpretarRecibo("MERCEARIA DO ZE\nDINHEIRO 50,00\nTROCO 21,75", ctx);
+  assert.deepEqual([dinheiro.description, dinheiro.value], ["Mercearia do ze", 28.25]);
+});
+test("letra trocada na leitura vira o nome já lançado", () => {
+  const c = { ...ctx, expenses: [desp({ description: "Supermercado Bom Preço", category_id: "1" })] };
+  assert.equal(interpretarRecibo("SUPERMERCAD0 BOM PRECO\nCNPJ 1\nTOTAL R$ 10,00", c).description, "Supermercado Bom Preço");
 });

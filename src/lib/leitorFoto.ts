@@ -1,46 +1,66 @@
-// Leitura de texto de foto/print, dentro do próprio aparelho (Tesseract servido
-// por /ocr). A imagem nunca é enviada nem guardada.
+// Leitura de texto de foto/print, dentro do próprio aparelho. A imagem nunca é
+// enviada nem guardada: o leitor (servido por /ocr) roda num Web Worker.
+import type { Linha } from "./ocr";
 
-/** Reduz, passa para cinza e inverte prints em modo escuro — o OCR agradece. */
-async function preparar(arquivo: Blob): Promise<HTMLCanvasElement> {
-  const img = await createImageBitmap(arquivo, { imageOrientation: "from-image" });
-  const lado = Math.max(img.width, img.height);
-  const escala = lado > 2200 ? 2200 / lado : img.width < 900 ? Math.min(2, 2200 / lado) : 1;
-  const c = document.createElement("canvas");
-  c.width  = Math.round(img.width * escala);
-  c.height = Math.round(img.height * escala);
-  const g = c.getContext("2d", { willReadFrequently: true })!;
-  g.imageSmoothingQuality = "high";
-  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
-  g.drawImage(img, 0, 0, c.width, c.height);
-  img.close();
-  const d = g.getImageData(0, 0, c.width, c.height);
-  const p = d.data;
-  let soma = 0;
-  for (let i = 0; i < p.length; i += 4) {
-    const y = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
-    p[i] = p[i + 1] = p[i + 2] = y; soma += y;
+let worker: Worker | undefined, ultimo = 0;
+const espera = new Map<number, { ok: (l: Linha[]) => void; erro: (e: Error) => void; passo: (p: number) => void }>();
+let aoBaixar: ((p: number) => void) | undefined;
+
+function pedir(img: object | undefined, passo: (p: number) => void, transferir: Transferable[] = []): Promise<Linha[]> {
+  if (!worker) {
+    worker = new Worker(new URL("./ocr.worker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = ({ data }) => {
+      if (data.baixando !== undefined) { aoBaixar?.(data.baixando); return; }
+      const e = espera.get(data.id);
+      if (data.progresso !== undefined) { e?.passo(data.progresso); return; }
+      espera.delete(data.id);
+      if (data.erro) e?.erro(new Error(data.erro)); else e?.ok(data.linhas);
+    };
+    worker.onerror = ev => {
+      espera.forEach(e => e.erro(new Error(ev.message || "leitor não abriu")));
+      espera.clear(); worker?.terminate(); worker = undefined;
+    };
   }
-  if (soma / (p.length / 4) < 110) for (let i = 0; i < p.length; i += 4) p[i] = p[i + 1] = p[i + 2] = 255 - p[i];
-  g.putImageData(d, 0, 0);
-  return c;
+  const id = ++ultimo;
+  return new Promise((ok, erro) => {
+    espera.set(id, { ok, erro, passo });
+    worker!.postMessage({ id, img }, transferir);
+  });
 }
 
-export async function lerFotos(arquivos: Blob[], progresso: (p: number) => void): Promise<string[]> {
-  const { createWorker, PSM } = await import("tesseract.js");
-  let feitas = 0;
-  const worker = await createWorker("por", 1, {
-    workerPath: "/ocr/worker.min.js", corePath: "/ocr", langPath: "/ocr", workerBlobURL: false,
-    logger: m => { if (m.status === "recognizing text") progresso((feitas + m.progress) / arquivos.length); },
-  });
+/** Adianta o leitor enquanto a pessoa ainda está enquadrando a foto. */
+export const aquecer = () => { pedir(undefined, () => {}).catch(() => {}); };
+
+/** Abre a foto já na orientação certa (EXIF) e no tamanho que o leitor aproveita. */
+async function abrir(arquivo: Blob) {
+  const url = URL.createObjectURL(arquivo);
   try {
-    // Bloco único: mantém "Valor ....... R$ 52,90" na mesma linha.
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
-    const textos: string[] = [];
-    for (const a of arquivos) {
-      textos.push((await worker.recognize(await preparar(a))).data.text);
-      feitas++;
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const esc = Math.min(1, 3200 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(img.naturalWidth * esc));
+    c.height = Math.max(1, Math.round(img.naturalHeight * esc));
+    const g = c.getContext("2d", { willReadFrequently: true })!;
+    g.imageSmoothingQuality = "high";
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    const { data } = g.getImageData(0, 0, c.width, c.height);
+    const r = { data, w: c.width, h: c.height };
+    c.width = c.height = 0; // o Safari demora a devolver a memória do canvas
+    return r;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+export async function lerFotos(arquivos: Blob[], progresso: (p: number, baixando?: boolean) => void): Promise<Linha[][]> {
+  aoBaixar = p => progresso(p, true);
+  try {
+    const todas: Linha[][] = [];
+    for (const [i, a] of arquivos.entries()) {
+      const img = await abrir(a);
+      todas.push(await pedir(img, p => progresso((i + p) / arquivos.length), [img.data.buffer]));
     }
-    return textos;
-  } finally { await worker.terminate(); }
+    return todas;
+  } finally { aoBaixar = undefined; }
 }

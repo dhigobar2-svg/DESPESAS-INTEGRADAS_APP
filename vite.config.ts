@@ -87,7 +87,7 @@ export default defineConfig(() => {
           // Pré-carrega todo o build, inclusive os chunks das abas lazy — sem
           // isso, abrir "Configurações" offline pela primeira vez quebraria.
           globPatterns: ['**/*.{js,css,html,png,svg,ico,woff,woff2}'],
-          // Leitor de fotos (~6 MB): só baixa quem usa, e fica guardado depois.
+          // Leitor de fotos (~16 MB): só baixa quem usa, e fica guardado depois.
           globIgnores: ['ocr/**', 'sw-extra.js'],
           // Push e compartilhamento: código nosso dentro do SW gerado.
           importScripts: ['/sw-extra.js'],
@@ -102,7 +102,7 @@ export default defineConfig(() => {
               urlPattern: ({url, sameOrigin}) => sameOrigin && url.pathname.startsWith('/ocr/'),
               handler: 'CacheFirst',
               options: {
-                cacheName: 'leitor-de-fotos-v7',
+                cacheName: 'leitor-de-fotos-v8',
                 cacheableResponse: {statuses: [200]},
               },
             },
@@ -128,6 +128,17 @@ export default defineConfig(() => {
         },
       }),
     ],
+    worker: {
+      format: 'es' as const,
+      // O motor do leitor de fotos já vai compactado em /ocr; a cópia de 15 MB
+      // que o pacote emite aqui nunca seria usada.
+      plugins: () => [{
+        name: 'sem-wasm-repetido',
+        generateBundle(_o: unknown, bundle: Record<string, unknown>) {
+          for (const nome of Object.keys(bundle)) if (nome.endsWith('.wasm')) delete bundle[nome];
+        },
+      }],
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

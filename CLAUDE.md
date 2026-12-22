@@ -366,10 +366,17 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
   Turning a template off first materialises its unpaid past occurrences.
 - `ExpenseList` defaults to one month (+ older overdue); "Todas" folds future
   instalments with `recolherParcelas`. Exports always use the full filtered set.
-- **Quick entry** (`LancamentoRapido.tsx`): voice (browser SpeechRecognition), photo or
-  screenshot (Tesseract, on device, files served from `/ocr`, copied by
-  `scripts/copiar-ocr.mjs`, git-ignored). Text → draft in `lib/interpretar.ts` (pure,
-  tested). Images are never uploaded or stored. Nothing is saved without one tap.
+- **Quick entry** (`LancamentoRapido.tsx`): voice or photo/screenshot → text → draft in
+  `lib/interpretar.ts` (pure, tested) → the user always confirms before saving. Fields the
+  parser is unsure of go in `conferir` and the form asks for a check; never guess silently.
+- **Voice** (`lib/ditado.ts`): iPhone speech recognition may hang without any event and never
+  ends while there is background noise. So: every wait has a deadline (`PRAZOS`), each session
+  uses a new recognizer after the previous one is released, only one is alive at a time, and
+  the end is decided by the TEXT standing still, never by silence. Keep it that way.
+- **Photo reader** (`lib/ocr.ts` in a Web Worker, `lib/leitorFoto.ts`): PP-OCRv5 ONNX models in
+  `modelos-ocr/`, run on device with onnxruntime-web; images are never uploaded or stored. Finds the text, crops and straightens
+  the receipt, detects again on the crop, reads line by line. Files are published to `/ocr` by
+  `scripts/copiar-ocr.mjs` and cached forever by name: bump the number when one changes.
 - **One inclusion bar everywhere** (`BotoesRapidos`: Falar · Foto · Digitar): Home, Visão
   Geral, Despesas, Entradas, Notas. No floating "+" buttons. The photo input has no
   `capture`, so the phone offers library, camera and files in one button. Simple lists in
