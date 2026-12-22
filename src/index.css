@@ -68,3 +68,14 @@
     @apply text-xs font-bold uppercase tracking-widest mb-5 flex items-center gap-2 text-slate-700;
   }
 }
+
+/* O iPhone amplia a tela ao tocar em campo com letra menor que 16px, e não volta
+   sozinho. Em tela de toque todo campo tem 16px. Fora das camadas de propósito:
+   precisa vencer os text-sm/text-xs das telas. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px !important; }
+  .input:not(textarea) { padding-left: 0.75rem; padding-right: 0.75rem; }
+  .input[type="date"] { font-size: 16px !important; padding-left: 0.6rem; padding-right: 0.4rem; letter-spacing: -0.03em; }
+}
+/* Dois toques rápidos num botão também ampliavam a tela. */
+button, a, label, select, summary { touch-action: manipulation; }

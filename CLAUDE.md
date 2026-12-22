@@ -366,6 +366,9 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
   Turning a template off first materialises its unpaid past occurrences.
 - `ExpenseList` defaults to one month (+ older overdue); "Todas" folds future
   instalments with `recolherParcelas`. Exports always use the full filtered set.
+  It also merges `ocorrenciasPrevistas` up to the end of the period on screen (badge
+  "Prevista"), so a future month shows its recurring bills. Virtual rows are paid with
+  `materializar` + `lancarDespesas` and skipped with `pularOcorrencia`, in batch too.
 - **Quick entry** (`LancamentoRapido.tsx`): voice or photo/screenshot → text → draft in
   `lib/interpretar.ts` (pure, tested) → the user always confirms before saving. Fields the
   parser is unsure of go in `conferir` and the form asks for a check; never guess silently.
@@ -375,8 +378,19 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
   the end is decided by the TEXT standing still, never by silence. Keep it that way.
 - **Photo reader** (`lib/ocr.ts` in a Web Worker, `lib/leitorFoto.ts`): PP-OCRv5 ONNX models in
   `modelos-ocr/`, run on device with onnxruntime-web; images are never uploaded or stored. Finds the text, crops and straightens
-  the receipt, detects again on the crop, reads line by line. Files are published to `/ocr` by
+  the receipt, detects again on the crop (in overlapping vertical chunks, scaled by letter
+  height: long receipts lose the value column otherwise), groups boxes by the slope at each
+  height (hand-held paper is curved), reads line by line. Files are published to `/ocr` by
   `scripts/copiar-ocr.mjs` and cached forever by name: bump the number when one changes.
+- **Receipt value is cross-checked** in `interpretarRecibo`: never the discount, never below
+  the dearest item; when it fails, the amount that repeats (a pagar, payment line) wins.
+- **Entries open over the current screen** (`rapido`, `novaDespesa` in `App.tsx`): never
+  navigate to open a form. Back gesture closes the form and keeps the screen beneath.
+- **iPhone zoom**: touch fields are 16px (`index.css`, `pointer: coarse`); smaller text makes
+  iOS zoom in and stay there. `maximum-scale=1` is added on iOS only (pinch still works).
+- **iPhone microphone permission** is not kept between launches of a Home Screen app and there
+  is no setting for it. So never reload the page needlessly (a notification tap posts
+  `{tipo:"abrir"}` to the open app) and offer the keyboard's microphone (`voz_teclado`).
 - **One inclusion bar everywhere** (`BotoesRapidos`: Falar · Foto · Digitar): Home, Visão
   Geral, Despesas, Entradas, Notas. No floating "+" buttons. The photo input has no
   `capture`, so the phone offers library, camera and files in one button. Simple lists in

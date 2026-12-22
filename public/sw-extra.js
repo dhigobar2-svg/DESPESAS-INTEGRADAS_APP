@@ -21,7 +21,18 @@ self.addEventListener("notificationclick", (ev) => {
   ev.waitUntil((async () => {
     const abertas = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     for (const c of abertas) {
-      try { await c.focus(); await c.navigate(url); return; } catch { /* tenta a próxima */ }
+      try {
+        await c.focus();
+        // O app aberto troca de tela sozinho; só recarrega se ele não responder.
+        const atendeu = await new Promise((ok) => {
+          const canal = new MessageChannel();
+          canal.port1.onmessage = () => ok(true);
+          setTimeout(() => ok(false), 1500);
+          c.postMessage({ tipo: "abrir", url }, [canal.port2]);
+        });
+        if (!atendeu) await c.navigate(url);
+        return;
+      } catch { /* tenta a próxima */ }
     }
     await self.clients.openWindow(url);
   })());

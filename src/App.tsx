@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, lazy, Suspense } from "react";
+import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from "react";
 import { format } from "date-fns";
 import {
   BarChart3, ListOrdered, Settings as SettingsIcon,
@@ -13,6 +13,7 @@ import { contasEmAberto, somarDias, valorMensal } from "./lib/vencimentos";
 import Toast from "./components/Toast";
 import LockScreen from "./components/LockScreen";
 import QuemUsa from "./components/QuemUsa";
+import ExpenseModal from "./components/ExpenseModal";
 import LancamentoRapido, { BotoesRapidos, type EntradaRapida } from "./components/LancamentoRapido";
 import type { FiltroVencimentos } from "./components/FutureExpenses";
 
@@ -113,6 +114,7 @@ function Shell() {
   // Apply a navigation state to the UI (used by both in-app navigation and the
   // browser/system back button via popstate).
   const applyNav = (st: NavState | null) => {
+    navAtual.current = st ?? { despTab: "menu" };
     setActiveTab(st?.despTab ?? "menu");
     setExpensesView(st?.view ?? "list");
     setFuturesFilter(st?.filter);
@@ -129,6 +131,11 @@ function Shell() {
   const [abrirNovaDespesa, setAbrirNovaDespesa] = useState(false);
   // Lançamento por voz, foto, print ou conteúdo compartilhado por outro app.
   const [rapido, setRapido] = useState<EntradaRapida | null>(null);
+  const [novaDespesa, setNovaDespesa] = useState(false);
+  // O gesto de voltar fecha o lançamento aberto em vez de trocar a tela por baixo.
+  const aberto = useRef(false);
+  aberto.current = !!rapido || novaDespesa;
+  const navAtual = useRef<NavState>({ despTab: "menu" });
   // Pergunta "quem usa este aparelho" — uma vez só, guardada neste aparelho.
   const [perguntarQuemUsa, setPerguntarQuemUsa] = useState(() => {
     try { return !localStorage.getItem("device_user_asked") && !localStorage.getItem("device_user"); }
@@ -175,10 +182,29 @@ function Shell() {
     const onPop = (ev: PopStateEvent) => {
       const st = ev.state as NavState | null;
       if (st?.noteEditor) return; // that entry belongs to the notes editor
+      if (aberto.current) {
+        setRapido(null); setNovaDespesa(false);
+        history.pushState(navAtual.current, "");
+        return;
+      }
       applyNav(st);
     };
+    // Toque na notificação com o app já aberto: navega sem recarregar. Recarregar
+    // perderia o que estava em edição e a permissão do microfone no iPhone.
+    const onAviso = (ev: MessageEvent) => {
+      if (ev.data?.tipo !== "abrir") return;
+      const q = new URL(ev.data.url, location.origin).searchParams;
+      const tela = q.get("tela") as Tab | null;
+      ev.ports[0]?.postMessage("ok");
+      if (aberto.current || !tela || !TABS_ATALHO.includes(tela)) return;
+      navigate({ despTab: tela, view: q.get("ver") === "vencimentos" ? "futures" : undefined });
+    };
+    navigator.serviceWorker?.addEventListener("message", onAviso);
     window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      navigator.serviceWorker?.removeEventListener("message", onAviso);
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -549,7 +575,7 @@ function Shell() {
 
               <h3 className="text-xs font-black uppercase tracking-[0.15em] text-slate-500 pt-3">Lançar despesa</h3>
               <BotoesRapidos onRapido={setRapido}
-                onManual={() => { navigate({ despTab: "expenses" }); setAbrirNovaDespesa(true); }} />
+                onManual={() => setNovaDespesa(true)} />
 
               {/* ── Menu ─────────────────────────────────────────────────────── */}
               <h3 className="text-xs font-black uppercase tracking-[0.15em] text-slate-500 pt-5 pb-1">
@@ -601,6 +627,8 @@ function Shell() {
       </main>
 
       {rapido && <LancamentoRapido entrada={rapido} onClose={() => setRapido(null)} />}
+      {/* Abre por cima do início: salvar ou fechar deixa a pessoa onde estava. */}
+      <ExpenseModal open={novaDespesa} editing={null} onClose={() => setNovaDespesa(false)} />
       <Toast />
     </div>
   );

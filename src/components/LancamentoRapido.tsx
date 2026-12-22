@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { format } from "date-fns";
 import { motion } from "motion/react";
+import { flushSync } from "react-dom";
 import { AlertTriangle, Camera, Check, Loader2, Mic, Plus, Square, Trash2, X } from "lucide-react";
 import { useData } from "../context/DataContext";
 import type { Expense, Income, RecurringExpense, RecurringIncome } from "../types";
@@ -109,6 +110,10 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
   const [tentou,    setTentou]    = useState(false);
   const [baixando,  setBaixando]  = useState(false);
   const [ouvido,    setOuvido]    = useState("");
+  // O iPhone não guarda a permissão do microfone de app da Tela de Início: pede de
+  // novo a cada abertura. O microfone do teclado é do sistema e nunca pede.
+  const [teclado,   setTeclado]   = useState(() => localStorage.getItem("voz_teclado") === "1");
+  const campo   = useRef<HTMLTextAreaElement>(null);
   const ditado  = useRef<Ditado | null>(null);
   const textoRef = useRef(texto);
   textoRef.current = texto;
@@ -136,7 +141,16 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
     setFase("revisao");
   };
 
-  const ouvir = () => {
+  const trocarModo = () => {
+    const novo = !teclado;
+    localStorage.setItem("voz_teclado", novo ? "1" : "0");
+    setTeclado(novo);
+    setAviso("");
+    if (novo) campo.current?.focus(); else ouvir(true);
+  };
+
+  const ouvir = (forcar = false) => {
+    if (teclado && !forcar) { campo.current?.focus(); return; }
     const Classe = reconhecimentoDoNavegador();
     if (!Classe) { setAviso("Toque no campo abaixo e use o microfone do teclado para ditar."); return; }
     ditado.current?.cancelar();
@@ -297,18 +311,22 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
           {fase === "captura" && (
             <>
               <button onClick={() => ouvindo ? ditado.current?.parar() : ouvir()}
+                hidden={teclado}
                 aria-label={ouvindo ? "Parar de ouvir" : "Começar a falar"}
                 className={cn("mx-auto w-24 h-24 rounded-full text-white flex items-center justify-center shadow-xl transition-all active:scale-95",
                   ouvindo ? "bg-red-500 animate-pulse" : "bg-emerald-600")}>
                 {ouvindo ? <Square size={32} /> : <Mic size={38} />}
               </button>
-              <p className="text-center text-sm font-bold text-slate-600">{ouvindo ? (texto ? "Ouvindo… toque em Pronto quando acabar" : "Ouvindo… pode falar") : "Toque para falar"}</p>
-              <textarea value={texto} onChange={e => setTexto(e.target.value)}
+              <p className="text-center text-sm font-bold text-slate-600">{teclado ? "Toque no microfone do teclado e fale" : ouvindo ? (texto ? "Ouvindo… toque em Pronto quando acabar" : "Ouvindo… pode falar") : "Toque para falar"}</p>
+              <textarea ref={campo} value={texto} onChange={e => setTexto(e.target.value)}
                 onFocus={() => { ditado.current?.cancelar(); ditado.current = null; setOuvindo(false); }} rows={3} className="input resize-none"
                 aria-label="O que foi dito" placeholder={T.exemplo} />
               <p className="text-xs text-slate-500 leading-relaxed">
                 {T.dica}
               </p>
+              <button type="button" onClick={trocarModo} className="w-full text-left text-xs font-bold text-emerald-700 py-1">
+                {teclado ? "Usar o microfone do app" : "Usar o microfone do teclado (não pede permissão)"}
+              </button>
             </>
           )}
 
@@ -399,7 +417,7 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
             </div>
           ))}
           {fase === "revisao" && entrada.tipo === "voz" && (
-            <button onClick={() => { setFase("captura"); ouvir(); }}
+            <button onClick={() => { flushSync(() => setFase("captura")); ouvir(); }}
               className="w-full flex items-center justify-center gap-2 text-sm font-bold text-emerald-700 py-2">
               <Mic size={16} /> Falar mais uma
             </button>

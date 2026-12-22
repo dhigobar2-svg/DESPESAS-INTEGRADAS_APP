@@ -62,7 +62,8 @@ interface DataContextValue {
   /** Igual, para entradas. Data futura = programada: só entra no saldo no dia. */
   lancarEntradas:   (linhas: Income[], modelos: RecurringIncome[], mensagem: string) => void;
   /** Ignora UMA ocorrência de recorrência, sem desligar as próximas. */
-  pularOcorrencia:  (conta: Conta) => void;
+  /** `mensagem` vazia = sem aviso (usado no lote, que avisa uma vez só). */
+  pularOcorrencia:  (conta: Conta, mensagem?: string) => void;
   deleteItem:       (table: string, id: string) => Promise<unknown>;
   /** Exclui várias despesas com um aviso único e um "Desfazer" do lote todo. */
   excluirVarias:    (ids: string[]) => Promise<void>;
@@ -1042,11 +1043,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (mensagem) addToast("success", mensagem);
   }, [syncWithServer, addToast]);
 
-  const pularOcorrencia = useCallback((conta: Conta) => {
+  const pularOcorrencia = useCallback((
+    conta: Conta, mensagem = "Esta ocorrência foi ignorada — as próximas continuam.",
+  ) => {
     const tpl = recurring.find(x => x.id === conta.recurring_id);
     if (!tpl) return;
     addRecurringSkip(tpl.id, chaveOcorrencia(tpl, conta.due_date));
-    addToast("success", "Esta ocorrência foi ignorada — as próximas continuam.");
+    if (mensagem) addToast("success", mensagem);
   }, [recurring, addRecurringSkip, addToast]);
 
   // Refs para o "Desfazer" do aviso de exclusão: `deleteItem` é declarado antes

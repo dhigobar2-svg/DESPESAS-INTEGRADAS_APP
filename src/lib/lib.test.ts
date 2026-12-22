@@ -160,3 +160,19 @@ test("letra trocada na leitura vira o nome já lançado", () => {
   const c = { ...ctx, expenses: [desp({ description: "Supermercado Bom Preço", category_id: "1" })] };
   assert.equal(interpretarRecibo("SUPERMERCAD0 BOM PRECO\nCNPJ 1\nTOTAL R$ 10,00", c).description, "Supermercado Bom Preço");
 });
+test("nota comprida e torta: valor da linha vizinha não vira o total", () => {
+  const itens = ["Bat Palha Yoki  13,39", "Leite Po Trian  23,99", "Cream Cheese 4  31,49", "Musculo Kg  40,23"];
+  const pe = ["FORMA DE PAGAMENTO  VALOR PAGO", "Pix  293,56", "21/12/2026 20:14:05", "COMPRA CARTEIRA DIGITAL", "VAL: R$ 293,56"];
+  const nota = (totais: string[]) => interpretarRecibo([
+    { texto: "NovaEstrela", altura: 101 }, { texto: "REDE DE SUPERMERCADOS", altura: 42 },
+    { texto: "Rua Capitao Olinto Mancini, 2348", altura: 32 }, ...[...itens, ...totais, ...pe].map(texto => ({ texto, altura: 32 }))], ctx);
+  const certa = nota(["Qtd. total de itens  27", "Valor total R$  295,19", "Desconto R$  1,63", "Valor a Pagar R$  293,56"]);
+  assert.deepEqual([certa.description, certa.value, certa.date, certa.conferir], ["Nova Estrela", 293.56, "2026-12-21", []]);
+  // O que aconteceu na foto real: a coluna de valores subiu uma linha.
+  const torta = nota(["Qtd. total de itens  295,19", "Valor total R$  1,63", "Desconto R$  293,56", "Valor a Pagar R$  1,63"]);
+  assert.equal(torta.value, 293.56);
+});
+test("data do cupom: nome da loja e CNPJ não viram data; mês por extenso vale", () => {
+  assert.equal(interpretarRecibo("CNPJ:12 087 219/002-14 Nova Estrela S.A\n21/12/26 20:11\nTOTAL R$ 10,00", ctx).date, "2026-12-21");
+  assert.equal(interpretarRecibo("Comprovante\n20 de dezembro de 2026\nValor R$ 10,00", ctx).date, "2026-12-20");
+});

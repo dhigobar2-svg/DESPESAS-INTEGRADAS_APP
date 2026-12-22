@@ -182,8 +182,8 @@ function acharData(n: string, hoje: string, futuro: boolean | null): Achado | un
 // Palavras → nomes de categoria prováveis. A categoria só é usada se existir no
 // cadastro do usuário (comparação sem acento, por trecho).
 const PISTAS: [RegExp, string[]][] = [
-  [/mercad|padaria|acougue|hortifruti|feira|restaurante|lanch|pizza|ifood|almoco|jantar|cafe|comida|hamburg|sorvete|bebida|atacad|carrefour|assai|pao/, ["aliment", "mercado", "comida", "restaurante"]],
-  [/uber|\b99\b|gasolina|combustivel|etanol|\bposto\b|estaciona|pedagio|onibus|metro\b|passagem|oficina|pneu|ipva|carro|moto\b|licenciamento/, ["transporte", "carro", "veiculo", "combustivel"]],
+  [/mercad|padaria|acougue|hortifruti|feira|restaurante|lanch|pizza|ifood|almoco|jantar|cafe|comida|hamburg|sorvete|bebida|atacad|carrefour|assai|pao|arroz|feijao|\bleite\b|\bcarne|presunto|queijo|banana|tomate|biscoito|frango|cerveja|refrigerante/, ["aliment", "mercado", "comida", "restaurante"]],
+  [/uber|(?<![\d.,])\b99(?:pop|app|taxi)?\b(?! ?(?:reais|[\d.,]))|gasolina|combustivel|etanol|\bposto\b|estaciona|pedagio|onibus|metro\b|passagem|oficina|pneu|ipva|carro|moto\b|licenciamento/, ["transporte", "carro", "veiculo", "combustivel"]],
   [/farmacia|drogaria|droga|remedio|medico|consulta|dentista|exame|hospital|plano de saude|unimed|psicolog/, ["saude", "farmacia", "medic"]],
   [/aluguel|condominio|\bluz\b|energia|\bagua\b|saneamento|\bgas\b|internet|iptu|enel|cemig|copel|sabesp|embasa|coelba|light|equatorial|neoenergia|reforma|faxina|diarista/, ["moradia", "casa", "contas", "habitacao"]],
   [/celular|telefone|\bvivo\b|\bclaro\b|\btim\b/, ["telefone", "comunica", "contas", "moradia", "casa"]],
@@ -448,6 +448,9 @@ const limparNome = (s: string) =>
   s.replace(/\s{2,}.*$/, "").replace(/\b(?:cnpj|cpf)\b.*$/i, "").replace(/[\d.\/-]{8,}.*$/, "")
     .replace(/^[\s:•\-–—|]+|[\s:•\-–—|.,]+$/g, "").trim();
 
+/** Logotipo sem espaço: "NovaEstrela" → "Nova Estrela" ("iFood" fica como está). */
+const separar = (s: string) => s.replace(/(\p{Ll}{3})(\p{Lu}\p{Ll}{2})/gu, "$1 $2");
+
 const titulo = (s: string) => s === s.toUpperCase()
   ? maiuscula(s.toLowerCase().replace(/(^|\s)(?!d[aeo]s? )(\p{L})(?=\p{L}{2})/gu, (_m, a, b) => a + b.toUpperCase())) : s;
 
@@ -483,7 +486,9 @@ function nomeDaLoja(linhas: string[], ns: string[], alturas: number[]): { nome: 
   // Nome quebrado em duas linhas: "PANIFICADORA E CONFEITARIA / PÃO DOURADO".
   const prox = cand.find(c => c.i === m.i + 1);
   if (prox && SO_RAMO.test(normal(nome))) nome += ` ${prox.nome}`;
-  return { nome: semRazao(nome), certo: iCnpj >= 0 || RAMO.test(m.n) };
+  // Letra bem maior que a do resto só pode ser o letreiro da loja.
+  const letreiro = !!tipica && alturas[m.i] > tipica * 1.8 && m.i < 3;
+  return { nome: separar(semRazao(nome)), certo: iCnpj >= 0 || RAMO.test(m.n) || letreiro };
 }
 
 /** Escrita quase igual a uma já lançada: usa a do usuário (corrige letra trocada). */
@@ -522,6 +527,18 @@ function itensDoCupom(linhas: string[], ns: string[]): string[] {
   });
 }
 
+const ROTULOS_CUPOM = ["valor", "total", "pagar", "troco", "pagamento", "subtotal", "desconto", "dinheiro", "credito",
+  "debito", "cartao", "vencimento", "consumidor", "eletronica", "documento", "auxiliar", "supermercado", "supermercados"];
+/**
+ * "Ualor a Pegar" → "valor a pagar": conserta letra trocada nas palavras que
+ * orientam a leitura. Só troca letra por letra, para manter as posições.
+ */
+const consertar = (n: string) => n.replace(/\bp[1l]x\b/g, "pix").replace(/[a-z0-9]{5,}/g, w => {
+  if (!/[a-z]{3}/.test(w)) return w;
+  return ROTULOS_CUPOM.find(r => r.length === w.length &&
+    [...r].filter((c, i) => c !== w[i]).length <= (r.length >= 8 ? 2 : 1)) ?? w;
+});
+
 /** Linha de uma foto, com o tamanho da letra e a certeza da leitura (0 a 1). */
 export interface LinhaLida { texto: string; altura?: number; confianca?: number }
 
@@ -530,7 +547,7 @@ export function interpretarRecibo(lido: string | LinhaLida[], ctx: Contexto): Ra
   const fonte: LinhaLida[] = (typeof lido === "string" ? lido.split(/\n+/).map(texto => ({ texto })) : lido)
     .map(l => ({ ...l, texto: l.texto.normalize("NFC").trim() })).filter(l => l.texto);
   const linhas = fonte.map(l => l.texto), texto = linhas.join("\n");
-  const ns = linhas.map(normal);
+  const ns = linhas.map(l => consertar(normal(l)));
   const tudo = ns.join("\n");
   const boleto = lerBoleto(texto, ctx.hoje);
 
@@ -557,9 +574,33 @@ export function interpretarRecibo(lido: string | LinhaLida[], ctx: Contexto): Ra
       if (!m || /sub ?total|tribut|imposto|desconto|troco|unit|total de itens|total itens|descricao|forma de/.test(ns[i])) continue;
       // Na mesma linha, depois do rótulo; senão, na linha seguinte.
       let k = i, v = valores(ns[i].slice(m.index));
-      if (!v.length && !/desconto|troco|tribut/.test(ns[i + 1] ?? "")) { k = i + 1; v = valores(ns[k] ?? ""); }
+      if (!v.length && !/desconto|troco|tribut|dinheiro/.test(ns[i + 1] ?? "")) { k = i + 1; v = valores(ns[k] ?? ""); }
       // Rótulo e valor em colunas: "VENCIMENTO  TOTAL A PAGAR" / "05/01  R$ 243,18".
       if (v.length) { value = v[v.length - 1]; duvidaValor = (fonte[k].confianca ?? 1) < 0.8; }
+    }
+  }
+  // Prova real. Um total menor que o item mais caro, ou igual ao desconto, é
+  // valor da linha vizinha: papel torto engana até a leitura certa.
+  const iTotal = ns.findIndex((n, i) => i > 2 && /sub ?total|valor total|^total|total de itens|a pagar/.test(n));
+  if (!boleto && value && iTotal > 0) {
+    const tabela = ns.slice(0, iTotal).map(valores).filter(v => v.length);
+    const maiorItem = tabela.length >= 2 ? Math.max(...tabela.map(v => v[v.length - 1])) : 0;
+    const iDesc = ns.findIndex((n, i) => i >= iTotal && /desconto/.test(n));
+    const lido = iDesc < 0 ? 0 : valores(ns[iDesc])[0] ?? 0;
+    // Desconto maior que o próprio total também é sinal de linha trocada.
+    const desconto = lido > value ? 0 : lido;
+    // "Valor a pagar" ilegível: vale o total menos o desconto, se ele aparece.
+    const liquido = Math.round((value - desconto) * 100) / 100;
+    if (desconto && value > desconto && ns.slice(iTotal).flatMap(valores).includes(liquido)) value = liquido;
+    if (value < maiorItem - desconto || (desconto && value === desconto)) {
+      // O valor pago se repete na nota (a pagar, forma de pagamento, via do Pix).
+      const vezes = new Map<number, number>();
+      for (const v of ns.slice(iTotal).filter(n => !/troco|recebid/.test(n)).flatMap(valores)) {
+        if (v >= maiorItem) vezes.set(v, (vezes.get(v) ?? 0) + 1);
+      }
+      const [melhor] = [...vezes].sort((a, b) => b[1] - a[1] || b[0] - a[0]);
+      value = melhor?.[0];
+      duvidaValor = (melhor?.[1] ?? 0) < 2;
     }
   }
   if (!value) {
@@ -570,7 +611,7 @@ export function interpretarRecibo(lido: string | LinhaLida[], ctx: Contexto): Ra
     const troco = de(/\btroco\b/), entregue = de(/\bdinheiro\b|valor recebido/);
     if (troco && entregue > troco) value = Math.round((entregue - troco) * 100) / 100;
     else if (todos.length) value = Math.max(...todos);
-    duvidaValor = comCifrao.length !== 1;
+    duvidaValor = !(troco && value === Math.round((entregue - troco) * 100) / 100) && comCifrao.length !== 1;
   }
 
   // ── Situação ──
@@ -578,17 +619,19 @@ export function interpretarRecibo(lido: string | LinhaLida[], ctx: Contexto): Ra
   const aPagar = !ctx.entrada && !jaPago && (!!boleto || /vencimento|vence|boleto|fatura|pagar ate|beneficiario|total a pagar/.test(tudo));
 
   // ── Datas ──
+  // "20 de dezembro" → "20 de dez": assim "14 Nova Estrela" não vira 14 de novembro.
+  const semMes = (n: string) => n.replace(new RegExp(`\\b(${MESES.join("|")})\\b`, "g"), m => m.slice(0, 3));
   let due = boleto?.due_date, data: string | undefined;
   for (let i = 0; i < ns.length; i++) {
     if (!due && /\bvenc/.test(ns[i])) {
       due = (acharData(ns[i], ctx.hoje, true) ?? acharData(ns[i + 1] ?? "", ctx.hoje, true))?.data;
     }
     if (!data && !/\bvenc/.test(ns[i])) {
-      const d = /\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2} (?:de )?(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)/.exec(ns[i]);
+      const d = /\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\b\d{1,2} (?:de )?(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)(?![a-z])/.exec(semMes(ns[i]));
       if (d) {
         const abrev = d[0].replace(/(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)$/,
           (a: string) => MESES.find(m => m.startsWith(a))!);
-        const ano = /^ ?(?:\w+)?\.? ?(?:de )?(20\d{2})/.exec(ns[i].slice(d.index + d[0].length))?.[1];
+        const ano = /^ ?(?:\w+)?\.? ?(?:de )?(20\d{2})/.exec(semMes(ns[i]).slice(d.index + d[0].length))?.[1];
         const achada = acharData(ano ? `${abrev} ${ano}` : abrev, ctx.hoje, false)?.data;
         // OCR troca dígitos: data absurda é pior que nenhuma.
         if (achada && achada <= ctx.hoje && achada > somarDias(ctx.hoje, -730)) data = achada;

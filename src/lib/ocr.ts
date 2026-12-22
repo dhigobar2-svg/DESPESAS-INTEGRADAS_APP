@@ -8,7 +8,9 @@ export type Modelo = (dados: Float32Array, dims: number[]) => Promise<{ data: Fl
 export interface Caixa { cx: number; cy: number; w: number; h: number; a: number }
 export interface Linha { texto: string; altura: number; confianca: number }
 
-const LADO_1 = 960, LADO_2 = 1280, ALTURA = 48;
+const LADO_1 = 960, ALTURA = 48;
+/** Altura em que o detector separa bem uma linha da outra, teto por pedaço e no total (px). */
+const LETRA = 34, PEDACO = 960, AREA = 1.9e6;
 
 /** Amostra um retângulo inclinado da imagem num quadro dw×dh, em planos BGR. */
 function recortar(img: Imagem, c: Caixa, dw: number, dh: number, larguraFinal: number,
@@ -80,8 +82,7 @@ function menorRetangulo(pts: [number, number][]): Caixa {
 const MEDIA = [0.485, 0.456, 0.406], DESVIO = [0.229, 0.224, 0.225];
 
 /** Acha as linhas de texto dentro da região dada. */
-async function detectar(img: Imagem, det: Modelo, regiao: Caixa, lado: number): Promise<Caixa[]> {
-  const esc = Math.min(lado / Math.max(regiao.w, regiao.h), 2);
+async function detectar(img: Imagem, det: Modelo, regiao: Caixa, esc: number): Promise<Caixa[]> {
   const mult = (v: number) => Math.max(32, Math.round(v * esc / 32) * 32);
   const dw = mult(regiao.w), dh = mult(regiao.h);
   const { data: p } = await det(
@@ -115,6 +116,27 @@ async function detectar(img: Imagem, det: Modelo, regiao: Caixa, lado: number): 
     });
   }
   return caixas;
+}
+
+/**
+ * Procura de novo, de perto. Nota de mercado é comprida: reduzida inteira, as
+ * linhas encostam e a coluna de valores vira um bloco só. Aqui a ampliação segue
+ * o tamanho da letra, em pedaços com sobra; cada caixa vale no pedaço do seu centro.
+ */
+async function detectarDePerto(img: Imagem, det: Modelo, regiao: Caixa, letra: number): Promise<Caixa[]> {
+  // De muito longe a 1ª passada superestima a letra: cupom pequeno amplia sempre.
+  const esc = Math.min(2, Math.max(LETRA / letra, 1280 / Math.max(regiao.w, regiao.h)), Math.sqrt(AREA / (regiao.w * regiao.h)));
+  const n = Math.max(1, Math.ceil(regiao.h * esc / PEDACO)), passo = regiao.h / n, sobra = n > 1 ? letra * 3 : 0;
+  const co = Math.cos(regiao.a), si = Math.sin(regiao.a), out: Caixa[] = [];
+  for (let k = 0; k < n; k++) {
+    const v = (k + 0.5) * passo - regiao.h / 2;
+    const parte = { ...regiao, cx: regiao.cx - si * v, cy: regiao.cy + co * v, h: passo + 2 * sobra };
+    for (const c of await detectar(img, det, parte, esc)) {
+      const y = -(c.cx - parte.cx) * si + (c.cy - parte.cy) * co;
+      if ((k === 0 || y >= -passo / 2) && (k === n - 1 || y < passo / 2)) out.push(c);
+    }
+  }
+  return out;
 }
 
 /** Retângulo, no ângulo `a`, que envolve todas as caixas com uma folga. */
@@ -156,45 +178,75 @@ async function ler(img: Imagem, rec: Modelo, letras: string[], c: Caixa): Promis
   return { texto: texto.trim(), confianca: n ? soma / n : 0 };
 }
 
+/**
+ * Inclinação das linhas em cada altura do papel. Cupom na mão entorta: as linhas
+ * do pé sobem mais que as do topo. Só as caixas longas medem isso bem, então a
+ * inclinação sai de uma média delas, valendo mais as que estão na mesma altura.
+ */
+function rampas(caixas: Caixa[]): (y: number) => number {
+  const longas = caixas.filter(c => c.w > 4 * c.h && Math.abs(c.a) < 0.35);
+  if (!longas.length) return () => 0;
+  const alcance = 5 * mediana(longas.map(c => c.h));
+  return y => {
+    let s = 0, p = 0;
+    for (const c of longas) {
+      const d = (c.cy - y) / alcance, k = c.w ** 3 * (Math.exp(-d * d / 2) + 1e-4);
+      s += Math.tan(c.a) * k; p += k;
+    }
+    return s / p;
+  };
+}
+
 /** Junta na mesma linha o que está na mesma altura ("TOTAL R$ ······ 162,43"). */
 export function agrupar<T extends Caixa>(caixas: T[]): T[][] {
-  // Caixa curta mede mal o próprio ângulo: usa o das vizinhas, pesando as longas.
-  // (Papel curvo ou em perspectiva: a inclinação muda ao longo do cupom.)
-  const rampa = new Map(caixas.map(c => {
-    let s = 0, p = 0;
-    for (const v of caixas) if (Math.abs(v.cy - c.cy) < 3 * c.h && v.w > 2 * v.h && Math.abs(v.a) < 0.35) { s += Math.tan(v.a) * v.w ** 2; p += v.w ** 2; }
-    return [c, p ? s / p : 0] as const;
-  }));
+  const rampa = rampas(caixas);
   const linhas: T[][] = [];
   for (const c of [...caixas].sort((a, b) => a.cx - b.cx)) {
-    let melhor: T[] | undefined, dist = 0.55;
+    let melhor: T[] | undefined, dist = 0.5;
     for (const l of linhas) {
       const u = l[l.length - 1];
-      const d = Math.abs(u.cy + rampa.get(c)! * (c.cx - u.cx) - c.cy) / Math.min(u.h, c.h);
+      const d = Math.abs(u.cy + rampa((u.cy + c.cy) / 2) * (c.cx - u.cx) - c.cy) / Math.min(u.h, c.h);
       if (d < dist && c.cx - c.w / 2 > u.cx + u.w / 2 - u.h) { dist = d; melhor = l; }
     }
     if (melhor) melhor.push(c); else linhas.push([c]);
   }
   // Ordena pela altura de cada linha no meio do cupom.
   const meio = caixas.reduce((s, c) => s + c.cx, 0) / (caixas.length || 1);
-  const y = (l: T[]) => l[0].cy + rampa.get(l[0])! * (meio - l[0].cx);
+  const y = (l: T[]) => l[0].cy + rampa(l[0].cy) * (meio - l[0].cx);
   return linhas.sort((a, b) => y(a) - y(b));
+}
+
+/** Linhas de tabela a partir das quais a nota conta como comprida. */
+const TABELA = 8;
+
+/**
+ * Nota de mercado tem dezenas de linhas com código, quantidade, unidade… Ler
+ * tudo dobraria a espera: nas linhas da tabela bastam o nome e o valor final.
+ */
+function soOUtil<T extends Caixa>(linhas: T[][]): T[][] {
+  if (linhas.filter(l => l.length >= 4).length < TABELA) return linhas;
+  return linhas.map(l => {
+    if (l.length < 4) return l;
+    const largas = [...l].sort((a, b) => b.w - a.w).slice(0, 2);
+    return l.filter((c, i) => i === l.length - 1 || largas.includes(c));
+  });
 }
 
 export async function lerImagem(img: Imagem, det: Modelo, rec: Modelo, letras: string[],
                                 progresso: (p: number) => void = () => {}): Promise<Linha[]> {
   let regiao: Caixa = { cx: img.w / 2, cy: img.h / 2, w: img.w, h: img.h, a: 0 };
-  let caixas = await detectar(img, det, regiao, LADO_1);
+  let caixas = await detectar(img, det, regiao, Math.min(2, LADO_1 / Math.max(img.w, img.h)));
   progresso(0.1);
   if (!caixas.length) return [];
   let a = inclinacao(caixas);
   // Cupom longe, torto ou deitado: recorta só ele, já reto, e procura de novo.
   // É o que permite ler letra miúda de foto tirada de longe.
   const perto = envolver(caixas, a, img);
-  if (Math.abs(a) > 0.05 || Math.max(perto.w, perto.h) < Math.max(img.w, img.h) * 0.85 || Math.max(img.w, img.h) > LADO_2) {
-    const novas = await detectar(img, det, perto, LADO_2);
-    if (novas.length) { caixas = novas; regiao = perto; }
-  }
+  const deitadas = caixas.filter(c => c.w > 2 * c.h).map(c => c.h).sort((x, y) => x - y);
+  // Um quarto do caminho: linhas grudadas na 1ª passada inflam a mediana.
+  const letra = deitadas[deitadas.length >> 2] ?? mediana(caixas.map(c => c.h));
+  const novas = await detectarDePerto(img, det, perto, letra);
+  if (novas.length) { caixas = novas; regiao = perto; }
   progresso(0.25);
 
   // De cabeça para baixo? Confere nas linhas mais compridas, nos dois sentidos.
@@ -217,20 +269,37 @@ export async function lerImagem(img: Imagem, det: Modelo, rec: Modelo, letras: s
 
   // Tudo no referencial do cupom em pé: daí em diante "direita" é direita.
   const co = Math.cos(a), si = Math.sin(a), virado = a !== regiao.a;
-  const lidas: (Caixa & { texto: string; confianca: number })[] = [];
-  for (const [i, c] of caixas.entries()) {
-    const r = (!virado && jaLidas.get(c)) || await ler(img, rec, letras, virado ? { ...c, a: c.a + Math.PI } : c);
-    progresso(0.3 + 0.7 * (i + 1) / caixas.length);
-    if (!/[\p{L}\d]/u.test(r.texto) || r.confianca < 0.5) continue;
-    lidas.push({ ...c, ...r, cx: c.cx * co + c.cy * si, cy: -c.cx * si + c.cy * co, a: c.a - regiao.a });
-  }
-  return agrupar(lidas).map(l => ({
-    // Vão grande separa colunas (dois espaços); vão pequeno é só outra palavra.
-    texto: l.map((c, i) => {
-      const v = l[i - 1];
-      return !v ? c.texto : (c.cx - c.w / 2 - v.cx - v.w / 2 > 1.5 * Math.min(c.h, v.h) ? "  " : " ") + c.texto;
-    }).join(""),
-    altura: Math.max(...l.map(c => c.h)),
-    confianca: Math.min(...l.map(c => c.confianca)),
+  // Pinta, dobra e furinho do papel não são texto, e cortariam a linha ao meio.
+  const tipica = mediana(caixas.map(c => c.h));
+  const noCupom = caixas.filter(c => Math.max(c.w, c.h) > tipica * 0.6).map(c => ({
+    ...c, original: c, cx: c.cx * co + c.cy * si, cy: -c.cx * si + c.cy * co,
+    a: Math.atan(Math.tan(c.a - regiao.a)), // 179° e -1° são a mesma inclinação
   }));
+  const todas = agrupar(noCupom), linhas = soOUtil(todas);
+  const comprida = todas.filter(l => l.length >= 4).length >= TABELA;
+  const total = linhas.reduce((s, l) => s + l.length, 0);
+  const out: Linha[] = [];
+  let feitas = 0, codigos = 0, depoisDoTotal = 0, temData = false;
+  for (const l of linhas) {
+    let texto = "", fim = 0, altura = 0, confianca = 1;
+    for (const [i, c] of l.entries()) {
+      // A primeira coluna já se mostrou só código de barras: não precisa ler.
+      if (comprida && codigos >= 3 && i === 0 && l.length >= 3) { feitas++; continue; }
+      const o = c.original;
+      const r = (!virado && jaLidas.get(o)) || await ler(img, rec, letras, virado ? { ...o, a: o.a + Math.PI } : o);
+      progresso(0.3 + 0.7 * ++feitas / total);
+      if (!/[\p{L}\d]/u.test(r.texto) || r.confianca < 0.5) continue;
+      if (comprida && i === 0 && l.length >= 3) codigos = /^\d{6,}$/.test(r.texto) ? codigos + 1 : 0;
+      // Vão grande separa colunas (dois espaços); vão pequeno é só outra palavra.
+      texto += (!texto ? "" : c.cx - c.w / 2 - fim > 1.5 * c.h ? "  " : " ") + r.texto;
+      fim = c.cx + c.w / 2; altura = Math.max(altura, c.h); confianca = Math.min(confianca, r.confianca);
+    }
+    if (!texto) continue;
+    out.push({ texto, altura, confianca });
+    // Já tem total, pagamento e data: o rodapé (tributos, sorteio) não interessa.
+    temData ||= /\d{2}\/\d{2}\/\d{2}/.test(texto);
+    if (depoisDoTotal || /\bp[ae]g[ae]r\b.*\d[,.]\d{2}/i.test(texto)) depoisDoTotal++;
+    if (comprida && temData && depoisDoTotal > 5) break;
+  }
+  return out;
 }

@@ -6,9 +6,9 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useData } from "../context/DataContext";
-import { formatCurrency, cn, rotuloMes } from "../lib/utils";
-import { jaRecebida, resumoEntradas } from "../lib/entradas";
-import { ordenarPorUrgencia, recolherParcelas } from "../lib/vencimentos";
+import { buildSkipSet, formatCurrency, cn, rotuloMes } from "../lib/utils";
+import { entradasPrevistas, jaRecebida, resumoEntradas } from "../lib/entradas";
+import { materializar, ocorrenciasPrevistas, ordenarPorUrgencia, recolherParcelas, type Conta } from "../lib/vencimentos";
 import ExpenseModal from "./ExpenseModal";
 import ConfirmModal from "./ConfirmModal";
 import FilterBar from "./FilterBar";
@@ -31,8 +31,8 @@ export default function ExpenseList({
   initialResponsibleFilter = "", initialView = "list", initialFutureFilter, onRapido,
 }: Props) {
   const {
-    expenses, categories, responsibles, incomes, incomeTypes, recurring,
-    togglePaid, marcarPagas, deleteItem, excluirVarias, moeda,
+    expenses, categories, responsibles, incomes, incomeTypes, recurring, recurringIncomes, recurringSkips,
+    togglePaid, marcarPagas, deleteItem, excluirVarias, lancarDespesas, pularOcorrencia, moeda,
   } = useData();
   const activeRecurringIds = new Set(recurring.filter(r => r.active).map(r => r.id));
 
@@ -43,6 +43,8 @@ export default function ExpenseList({
   const [selecionados,     setSelecionados]     = useState<string[]>([]);
   const [confirmLote,      setConfirmLote]      = useState(false);
   const [editingExp,       setEditingExp]        = useState<Expense | null>(null);
+  const [prevista,         setPrevista]         = useState<Partial<Expense> | null>(null);
+  const [pular,            setPular]            = useState<Conta | null>(null);
   const [confirmId,        setConfirmId]        = useState<string | null>(null);
   const [limite,           setLimite]           = useState(PAGE_SIZE);
   // Período: mês a mês por padrão — cada compra parcelada entra só com a parcela
@@ -77,8 +79,15 @@ export default function ExpenseList({
   // ── Filtering ─────────────────────────────────────────────────────────────────
   // Busca e datas valem sobre tudo; sem elas, vale o mês escolhido.
   const porMes = !todas && !search.trim() && !filterDateFrom && !filterDateTo;
+  // Recorrentes ainda não lançadas entram como previstas, até o fim do período na
+  // tela: abrir janeiro em dezembro já mostra aluguel, luz, internet…
+  const fimDe = (m: string) => format(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0), "yyyy-MM-dd");
+  const ate   = porMes ? fimDe(mes > mesAtual ? mes : mesAtual) : filterDateTo || fimDe(mesAtual);
+  const previstas = useMemo(
+    () => ocorrenciasPrevistas(expenses, recurring, buildSkipSet(recurringSkips), hoje, ate),
+    [expenses, recurring, recurringSkips, hoje, ate]);
   const filtered = useMemo(() => {
-    let list = ordenarPorUrgencia(expenses, hoje);
+    let list: Conta[] = ordenarPorUrgencia([...expenses, ...previstas], hoje);
 
     if (search.trim()) {
       const q = search.toLowerCase();
@@ -98,7 +107,7 @@ export default function ExpenseList({
     if (filterPaid.length) list = list.filter(e => filterPaid.includes(String(e.paid)));
 
     return list;
-  }, [expenses, search, filterDateFrom, filterDateTo, filterCat, filterResp, filterPaid, categories, porMes, mes, mesAtual, hoje]);
+  }, [expenses, previstas, search, filterDateFrom, filterDateTo, filterCat, filterResp, filterPaid, categories, porMes, mes, mesAtual, hoje]);
 
   // Fora da visão por mês, as parcelas futuras de cada compra ficam recolhidas
   // (só na tela: totais e relatórios usam `filtered`, completo).
@@ -113,6 +122,25 @@ export default function ExpenseList({
 
   const doPeriodo  = porMes ? filtered.filter(e => e.due_date.startsWith(mes)) : filtered;
   const atrasadas  = filtered.filter(e => !e.paid && e.due_date < hoje);
+  const pagar      = (e: Conta) => e.isVirtual
+    ? lancarDespesas([materializar(e, { paid: 1 })], [], "Pagamento registrado!") : togglePaid(e.id);
+  const marcadas   = filtered.filter(e => selecionados.includes(e.id));
+  const pagarMarcadas = () => {
+    const novas = marcadas.filter(e => e.isVirtual).map(e => materializar(e, { paid: 1 }));
+    const reais = marcadas.filter(e => !e.isVirtual).map(e => e.id);
+    const msg   = `${marcadas.length} despesa(s) marcada(s) como paga(s).`;
+    if (reais.length) marcarPagas(reais, novas.length ? "" : msg);
+    if (novas.length) lancarDespesas(novas, [], msg);
+    setSelecionados([]);
+  };
+  const excluirMarcadas = () => {
+    const reais = marcadas.filter(e => !e.isVirtual).map(e => e.id);
+    if (reais.length) excluirVarias(reais);
+    const previstasMarcadas = marcadas.filter(e => e.isVirtual);
+    previstasMarcadas.forEach((e, i) => pularOcorrencia(e, i ? "" :
+      `${previstasMarcadas.length} prevista(s) ignorada(s) — as próximas continuam.`));
+    setSelecionados([]);
+  };
   const soma       = (l: Expense[]) => l.reduce((s, e) => s + e.value, 0);
   const mudarMes   = (d: number) => {
     const [a, m] = mes.split("-").map(Number);
@@ -124,12 +152,12 @@ export default function ExpenseList({
 
   // Incomes filtered by the same date range (for PDF report)
   const filteredIncomes = useMemo(() => {
-    let list = [...incomes].sort((a, b) => b.date.localeCompare(a.date));
+    let list = [...incomes, ...entradasPrevistas(incomes, recurringIncomes, buildSkipSet(recurringSkips), hoje, ate)].sort((a, b) => b.date.localeCompare(a.date));
     if (filterDateFrom) list = list.filter(i => i.date >= filterDateFrom);
     if (filterDateTo)   list = list.filter(i => i.date <= filterDateTo);
     if (porMes) list = list.filter(i => i.date.startsWith(mes));
     return list;
-  }, [incomes, filterDateFrom, filterDateTo, porMes, mes]);
+  }, [incomes, recurringIncomes, recurringSkips, hoje, ate, filterDateFrom, filterDateTo, porMes, mes]);
 
   const filteredIncomeTotal = filteredIncomes.reduce((s, i) => s + i.value, 0);
   const filteredBalance     = filteredIncomeTotal - filteredTotal;
@@ -193,7 +221,7 @@ export default function ExpenseList({
         categories.find(c => c.id === e.category_id)?.name ?? "—",
         `R$ ${formatCurrency(e.value)}`,
         responsibles.find(r => r.id === e.responsible_id)?.name ?? "—",
-        e.paid ? "Pago" : "Pendente",
+        e.paid ? "Pago" : e.isVirtual ? "Prevista" : "Pendente",
         e.notes || "—",
       ]),
       startY: expStartY + 3,
@@ -236,7 +264,7 @@ export default function ExpenseList({
       categories.find(c => c.id === e.category_id)?.name ?? "",
       e.value.toFixed(2).replace(".", ","),
       responsibles.find(r => r.id === e.responsible_id)?.name ?? "",
-      e.paid ? "Pago" : "Pendente",
+      e.paid ? "Pago" : e.isVirtual ? "Prevista" : "Pendente",
       `"${(e.notes || "").replace(/"/g, '""')}"`,
     ]);
     const csv = [header, ...rows].map(r => r.join(";")).join("\n");
@@ -254,15 +282,16 @@ export default function ExpenseList({
       `- ${e.description || "Sem desc."} ` +
       `(${categories.find(c => c.id === e.category_id)?.name ?? "—"}): ` +
       `R$ ${formatCurrency(e.value)} ` +
-      `(${e.paid ? "Pago" : "Pendente"})`,
+      `(${e.paid ? "Pago" : e.isVirtual ? "Prevista" : "Pendente"})`,
     ).join("\n");
     const total = `\n\n*Total: R$ ${formatCurrency(filteredTotal)}*`;
     window.open(`https://wa.me/?text=${encodeURIComponent("Relatório de Despesas:\n\n" + lines + total)}`, "_blank");
   };
 
   // ── Modal helpers ─────────────────────────────────────────────────────────────
-  const openEdit = (e: Expense) => {
-    setEditingExp(e);
+  const openEdit = (e: Conta) => {
+    // Prevista: abre com o id da ocorrência; salvar cria a despesa daquele mês.
+    if (e.isVirtual) setPrevista(materializar(e)); else setEditingExp(e);
     setShowModal(true);
   };
 
@@ -274,6 +303,7 @@ export default function ExpenseList({
   const closeModal = () => {
     setShowModal(false);
     setEditingExp(null);
+    setPrevista(null);
   };
 
 
@@ -365,14 +395,11 @@ export default function ExpenseList({
             {selecionados.length} selecionada{selecionados.length > 1 ? "s" : ""}
             <span className="text-emerald-600 font-bold normal-case tracking-normal">
               {" · R$ "}
-              {moeda(expenses.filter(e => selecionados.includes(e.id)).reduce((s2, e) => s2 + e.value, 0))}
+              {moeda(soma(marcadas))}
             </span>
           </span>
           <button
-            onClick={() => {
-              marcarPagas(selecionados, `${selecionados.length} despesa(s) marcada(s) como paga(s).`);
-              setSelecionados([]);
-            }}
+            onClick={pagarMarcadas}
             className="px-3 py-2 rounded-xl bg-emerald-600 text-white text-[12px] font-black uppercase tracking-widest flex items-center gap-1.5 active:scale-95 transition-transform">
             <CheckCircle2 size={14} /> Marcar pagas
           </button>
@@ -434,6 +461,9 @@ export default function ExpenseList({
                     {expense.recurring_id && activeRecurringIds.has(expense.recurring_id) && (
                       <RefreshCw size={11} className="inline ml-1.5 text-orange-500" aria-label="Recorrente" />
                     )}
+                    {expense.isVirtual && (
+                      <span className="ml-1.5 text-[10px] font-bold text-violet-700 bg-violet-100 px-1.5 py-0.5 rounded-full">Prevista</span>
+                    )}
                   </p>
                   <p className="text-sm font-black whitespace-nowrap">R$ {moeda(expense.value)}</p>
                 </div>
@@ -456,7 +486,7 @@ export default function ExpenseList({
                 )}
                 <div className="flex items-center gap-1.5 mt-2">
                   <button
-                    onClick={() => togglePaid(expense.id)}
+                    onClick={() => pagar(expense)}
                     title={expense.paid ? "Marcar como pendente" : "Marcar como pago"}
                     className={cn("px-3 py-1.5 rounded-full text-[11px] font-bold flex items-center gap-1.5 transition-colors",
                       expense.paid ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-700 hover:bg-emerald-50")}
@@ -468,7 +498,8 @@ export default function ExpenseList({
                     className="p-2 text-slate-400 hover:text-blue-600 transition-colors bg-slate-50 rounded-lg">
                     <Edit2 size={14} />
                   </button>
-                  <button onClick={() => setConfirmId(expense.id)} title="Excluir" aria-label="Excluir"
+                  <button onClick={() => expense.isVirtual ? setPular(expense) : setConfirmId(expense.id)}
+                    title={expense.isVirtual ? "Ignorar esta" : "Excluir"} aria-label={expense.isVirtual ? "Ignorar esta" : "Excluir"}
                     className="p-2 text-slate-400 hover:text-red-600 transition-colors bg-slate-50 rounded-lg">
                     <Trash2 size={14} />
                   </button>
@@ -519,7 +550,7 @@ export default function ExpenseList({
       <ExpenseModal
         open={showModal}
         editing={editingExp}
-
+        defaultValues={prevista ?? undefined}
         onClose={closeModal}
       />
 
@@ -531,12 +562,25 @@ export default function ExpenseList({
       />
 
       <ConfirmModal
+        open={!!pular}
+        title="Ignorar esta ocorrência"
+        confirmLabel="Ignorar"
+        message={`"${pular?.description ?? ""}" some só deste mês. As próximas continuam.`}
+        onConfirm={() => { if (pular) pularOcorrencia(pular); setPular(null); }}
+        onCancel={() => setPular(null)}
+      />
+
+      <ConfirmModal
         open={confirmLote}
         title="Excluir selecionadas"
-        message={`Excluir ${selecionados.length} despesa(s)? Logo depois aparece um aviso com a opção de desfazer todas de uma vez.`}
+        message={[
+          marcadas.some(e => !e.isVirtual) &&
+            `Excluir ${marcadas.filter(e => !e.isVirtual).length} despesa(s)? Logo depois aparece um aviso com a opção de desfazer.`,
+          marcadas.some(e => e.isVirtual) &&
+            `${marcadas.filter(e => e.isVirtual).length} prevista(s) serão ignoradas só na data marcada, sem opção de desfazer. As próximas continuam.`,
+        ].filter(Boolean).join(" ")}
         onConfirm={() => {
-          excluirVarias(selecionados);
-          setSelecionados([]);
+          excluirMarcadas();
           setConfirmLote(false);
         }}
         onCancel={() => setConfirmLote(false)}
