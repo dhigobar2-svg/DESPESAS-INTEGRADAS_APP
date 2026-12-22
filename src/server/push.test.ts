@@ -31,7 +31,7 @@ test("inscrição, envio diário detalhado e limpeza de aparelho morto", async (
   const repo = repoPostgres(pool);
   const enviar = async (i: Inscricao, corpo: string) => { enviados.push({ i, corpo }); };
   assert.equal(await enviarAvisos(repo, "2026-12-22", enviar), 1);
-  assert.match(enviados[0].corpo, /Luz — R\$ 180,50, vence amanhã/);
+  assert.match(enviados[0].corpo, /Luz: R\$ 180,50.*Vence amanhã/);
   assert.equal(await enviarAvisos(repo, "2026-12-22", enviar), 0); // uma vez por dia
 
   // Falha passageira não consome o dia; 410 remove o aparelho.

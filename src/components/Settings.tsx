@@ -4,13 +4,15 @@ import { ptBR } from "date-fns/locale";
 import { motion } from "motion/react";
 import {
   User, Tag, Users, Camera, Trash2, Edit2, Check, X,
-  DollarSign, Plus, TrendingUp, Copy,
+  DollarSign, TrendingUp, Copy,
   DatabaseBackup, Download, Upload, Lock, UserCheck, History,
 } from "lucide-react";
 import { useData, apiFetch } from "../context/DataContext";
 import { generateId, cn, formatCurrency, parseCurrency } from "../lib/utils";
 import { Category, Responsible, Budget, IncomeType } from "../types";
 import ConfirmModal from "./ConfirmModal";
+import CadastroModal, { type DadosCadastro } from "./CadastroModal";
+import { BotaoIncluir } from "./LancamentoRapido";
 import NotificacoesConfig from "./NotificacoesConfig";
 
 type DeleteTarget = { table: string; id: string; label: string } | null;
@@ -65,30 +67,29 @@ export default function Settings() {
     setEditingCatId(null);
   };
 
-  const handleAddCat = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const fd   = new FormData(e.currentTarget);
-    const name = (fd.get("name") as string).trim();
-    const dup  = categories.find(c => c.name.trim().toLowerCase() === name.toLowerCase());
-    if (dup) {
-      addToast("error", `Já existe uma categoria chamada "${dup.name}".`);
-      return;
+  const nomeLivre = (nome: string, lista: { name: string }[], oQue: string) => {
+    const dup = lista.find(x => x.name.trim().toLowerCase() === nome.toLowerCase());
+    if (dup) addToast("error", `Já existe ${oQue} com o nome "${dup.name}".`);
+    return !dup;
+  };
+
+  // Cadastro aberto no momento: os três usam o mesmo botão e o mesmo formulário.
+  const [cadastro, setCadastro] = useState<"categoria" | "responsavel" | "tipo" | null>(null);
+  const cadastrar = ({ nome, cor, foto }: DadosCadastro): boolean => {
+    if (cadastro === "categoria") {
+      if (!nomeLivre(nome, categories, "uma categoria")) return false;
+      saveCategory({ id: generateId(), name: nome, color: cor }, false);
+    } else if (cadastro === "tipo") {
+      if (!nomeLivre(nome, incomeTypes, "um tipo de entrada")) return false;
+      saveIncomeType({ id: generateId(), name: nome, color: cor }, false);
+    } else {
+      if (!nomeLivre(nome, responsibles, "um responsável")) return false;
+      saveResponsible({ id: generateId(), name: nome, photo: foto }, false);
     }
-    saveCategory({ id: generateId(), name, color: fd.get("color") as string }, false);
-    e.currentTarget.reset();
+    return true;
   };
 
   // ── Responsibles ──────────────────────────────────────────────────────────────
-  // Prévia da foto escolhida: sem ela o usuário só via a imagem depois de
-  // cadastrar, sem saber se tinha escolhido o arquivo certo.
-  const [previaFoto, setPreviaFoto] = useState<string | null>(null);
-
-  const escolherFotoResp = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) { setPreviaFoto(null); return; }
-    setPreviaFoto(await readPhoto(file));
-  };
-
   // Editar um responsável já cadastrado (nome e/ou foto), sem precisar excluir
   // e recadastrar — o que apagaria o vínculo com as despesas dele.
   const [editandoRespId, setEditandoRespId] = useState<string | null>(null);
@@ -124,21 +125,6 @@ export default function Settings() {
     // aqui deixaria a escolha apontando para um nome que não existe mais.
     if (anterior && deviceUser === anterior.name) setDeviceUser(nome);
     setEditandoRespId(null);
-  };
-
-  const handleAddResp = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const fd   = new FormData(e.currentTarget);
-    const name = (fd.get("name") as string).trim();
-    const dup  = responsibles.find(r => r.name.trim().toLowerCase() === name.toLowerCase());
-    if (dup) {
-      addToast("error", `Já existe um responsável chamado "${dup.name}".`);
-      return;
-    }
-    // A foto já foi lida (e comprimida) na escolha, para a prévia.
-    saveResponsible({ id: generateId(), name, photo: previaFoto ?? undefined }, false);
-    e.currentTarget.reset();
-    setPreviaFoto(null);
   };
 
   // ── Budgets ───────────────────────────────────────────────────────────────────
@@ -204,19 +190,6 @@ export default function Settings() {
     }
     saveIncomeType({ id: editingItId, name, color: editItColor }, true);
     setEditingItId(null);
-  };
-
-  const handleAddIncomeType = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const fd   = new FormData(e.currentTarget);
-    const name = (fd.get("name") as string).trim();
-    const dup  = incomeTypes.find(it => it.name.trim().toLowerCase() === name.toLowerCase());
-    if (dup) {
-      addToast("error", `Já existe um tipo de entrada chamado "${dup.name}".`);
-      return;
-    }
-    saveIncomeType({ id: generateId(), name, color: fd.get("color") as string }, false);
-    e.currentTarget.reset();
   };
 
   // ── Backup ────────────────────────────────────────────────────────────────────
@@ -483,15 +456,7 @@ export default function Settings() {
             </div>
           ))}
         </div>
-        <form onSubmit={handleAddCat} className="flex gap-2">
-          <input name="name" placeholder="Nova categoria…" required
-            className="input flex-1 py-2 text-sm" />
-          <input name="color" type="color" defaultValue="#10b981"
-            className="w-10 h-10 p-1 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer" />
-          <button type="submit" className="btn-primary py-2 px-3 flex items-center gap-1">
-            <Plus size={14} /> Add
-          </button>
-        </form>
+        <BotaoIncluir rotulo="Nova categoria" onClick={() => setCadastro("categoria")} />
       </section>
 
       {/* ── Responsibles ──────────────────────────────────────────────────────── */}
@@ -550,35 +515,7 @@ export default function Settings() {
             </div>
           ))}
         </div>
-        <form onSubmit={handleAddResp} className="space-y-2">
-          <div className="flex gap-2">
-            <input name="name" placeholder="Nome do responsável…" required className="input flex-1 py-2 text-sm" />
-            {/* O botão da câmera vira a própria prévia assim que a foto é
-                escolhida — antes só dava para conferir depois de cadastrar. */}
-            <label className={cn(
-              "p-2 rounded-xl cursor-pointer transition-colors flex items-center shrink-0",
-              previaFoto ? "bg-emerald-50 ring-2 ring-emerald-400" : "bg-slate-100 text-slate-600 hover:bg-slate-200",
-            )}>
-              {previaFoto
-                ? <img src={previaFoto} alt="Foto escolhida"
-                    className="w-[22px] h-[22px] rounded-full object-cover" />
-                : <Camera size={18} />}
-              <input type="file" accept="image/*" className="hidden" onChange={escolherFotoResp} />
-            </label>
-          </div>
-          {previaFoto && (
-            <div className="flex items-center gap-2">
-              <p className="text-[12px] font-bold text-emerald-600 flex-1">
-                Foto escolhida — será salva ao cadastrar.
-              </p>
-              <button type="button" onClick={() => setPreviaFoto(null)}
-                className="text-[12px] font-bold text-slate-400 hover:text-red-600">
-                Remover
-              </button>
-            </div>
-          )}
-          <button type="submit" className="btn-primary w-full py-3">Cadastrar Responsável</button>
-        </form>
+        <BotaoIncluir rotulo="Novo responsável" onClick={() => setCadastro("responsavel")} />
       </section>
 
       {/* ── Budgets ───────────────────────────────────────────────────────────── */}
@@ -586,7 +523,7 @@ export default function Settings() {
         <h3 className="section-title"><DollarSign size={16} /> Orçamentos por Categoria</h3>
         <div className="mb-4">
           <label className="label">Mês de referência</label>
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <select value={budgetMonth} onChange={e => setBudgetMonth(e.target.value)} className="input py-2 text-sm flex-1">
               {monthOptions.map(m => (
                 <option key={m} value={m}>
@@ -601,7 +538,7 @@ export default function Settings() {
               type="button"
               onClick={copyPreviousBudgets}
               title="Copiar os orçamentos do mês anterior (preenche apenas o que estiver vazio)"
-              className="btn-secondary py-2 px-3 flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+              className="justify-center btn-secondary py-2 px-3 flex items-center gap-1.5 shrink-0 whitespace-nowrap"
             >
               <Copy size={14} /> Copiar mês anterior
             </button>
@@ -613,8 +550,8 @@ export default function Settings() {
             return (
               <div key={cat.id} className="flex items-center gap-3">
                 <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: cat.color }} />
-                <span className="text-sm font-bold w-32 truncate">{cat.name}</span>
-                <div className="flex-1 relative">
+                <span className="text-sm font-bold flex-1 min-w-0 truncate">{cat.name}</span>
+                <div className="w-32 shrink-0 relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400 font-bold">R$</span>
                   {/* Texto + parseCurrency pelo mesmo motivo dos demais campos
                       de dinheiro: o type="number" descartava a vírgula. */}
@@ -687,17 +624,15 @@ export default function Settings() {
             <p className="text-sm text-slate-400 text-center py-3">Nenhum tipo cadastrado.</p>
           )}
         </div>
-        <form onSubmit={handleAddIncomeType} className="flex gap-2">
-          <input name="name" placeholder="Novo tipo de entrada…" required
-            className="input flex-1 py-2 text-sm" />
-          <input name="color" type="color" defaultValue="#10b981"
-            className="w-10 h-10 p-1 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer" />
-          <button type="submit" className="btn-primary py-2 px-3 flex items-center gap-1">
-            <Plus size={14} /> Add
-          </button>
-        </form>
+        <BotaoIncluir rotulo="Novo tipo de entrada" onClick={() => setCadastro("tipo")} />
       </section>
 
+
+      {cadastro && (
+        <CadastroModal
+          titulo={cadastro === "categoria" ? "Nova categoria" : cadastro === "tipo" ? "Novo tipo de entrada" : "Novo responsável"}
+          comFoto={cadastro === "responsavel"} onSalvar={cadastrar} onClose={() => setCadastro(null)} />
+      )}
 
       {/* Confirm delete */}
       <ConfirmModal

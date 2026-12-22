@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, Cell, ResponsiveContainer, LabelList } from "recharts";
 import { format } from "date-fns";
 import {
-  ChevronLeft, ChevronRight, Plus, ArrowUpRight, ArrowDownRight, Minus, AlertCircle, CheckCircle2, SlidersHorizontal,
+  ChevronLeft, ChevronRight, ArrowUpRight, ArrowDownRight, Minus, AlertCircle, CheckCircle2, SlidersHorizontal,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useData } from "../context/DataContext";
@@ -12,7 +12,9 @@ import {
   CARTOES, SECOES, faixas, normalizarPainel, periodo, periodoAnterior,
   type CartaoId, type Modo, type Painel, type Periodo, type SecaoId,
 } from "../lib/painel";
+import { entradasPrevistas, resumoEntradas, type Entrada } from "../lib/entradas";
 import ExpenseModal from "./ExpenseModal";
+import { BotoesRapidos, type EntradaRapida } from "./LancamentoRapido";
 import FilterBar from "./FilterBar";
 import PersonalizarPainel from "./PersonalizarPainel";
 
@@ -36,8 +38,8 @@ function Secao({ id, children, nota }: { id: SecaoId; children: React.ReactNode;
   );
 }
 
-export default function Dashboard() {
-  const { expenses, categories, responsibles, budgets, incomes, recurring, recurringSkips, moeda } = useData();
+export default function Dashboard({ onRapido }: { onRapido: (e: EntradaRapida) => void }) {
+  const { expenses, categories, responsibles, budgets, incomes, recurring, recurringIncomes, recurringSkips, moeda } = useData();
   const hoje = format(new Date(), "yyyy-MM-dd");
 
   const [painel, setPainelState] = useState<Painel>(() => {
@@ -81,15 +83,16 @@ export default function Dashboard() {
     return {
       todas:   ([...expenses, ...ocorrenciasPrevistas(expenses, recurring, skips, hoje, ate)] as Conta[]).filter(f),
       abertas: contasEmAberto(expenses, recurring, skips, hoje, somarDias(hoje, 7)).filter(f),
-      entradas: incomes.filter(i => passaResp(i.responsible_id)),
+      entradas: ([...incomes, ...entradasPrevistas(incomes, recurringIncomes, skips, hoje, ate)] as Entrada[])
+        .filter(i => passaResp(i.responsible_id)),
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expenses, recurring, recurringSkips, incomes, hoje, p.ate, fim6, filterCat, filterResp]);
+  }, [expenses, recurring, recurringIncomes, recurringSkips, incomes, hoje, p.ate, fim6, filterCat, filterResp]);
 
   const d = useMemo(() => {
     const doPeriodo = base.todas.filter(e => na(e.due_date, p));
     const antes     = anterior ? base.todas.filter(e => na(e.due_date, anterior)) : [];
-    const saidas    = soma(doPeriodo), entradas = soma(base.entradas.filter(i => na(i.date, p)));
+    const saidas    = soma(doPeriodo), { recebido, aReceber, total: entradas } = resumoEntradas(base.entradas.filter(i => na(i.date, p)), hoje);
     const pago      = soma(doPeriodo.filter(e => e.paid));
     const abertasP  = doPeriodo.filter(e => !e.paid);
     const vencidasP = soma(abertasP.filter(e => e.due_date < hoje));
@@ -124,7 +127,7 @@ export default function Dashboard() {
     }).filter(g => g.restam > 0).sort((a, b) => b.falta - a.falta);
 
     return {
-      doPeriodo, saidas, entradas, pago, aberto: saidas - pago, vencidasP, saldo: entradas - saidas,
+      doPeriodo, saidas, entradas, recebido, aReceber, pago, aberto: saidas - pago, vencidasP, saldo: entradas - saidas,
       saidasAntes: soma(antes), entradasAntes: anterior ? soma(base.entradas.filter(i => na(i.date, anterior))) : 0,
       vencidas, prox, media: diasMedia ? gastoAteHoje / diasMedia : 0, diasMedia,
       fixas: soma(doPeriodo.filter(e => e.recurring_id)),
@@ -187,9 +190,11 @@ export default function Dashboard() {
   const totalParcelas = soma(d.parceladas.map(x => ({ value: x.falta })));
   const R = (v: number) => `${v < 0 ? "−" : ""}R$ ${moeda(Math.abs(v))}`;
   const cartao: Record<CartaoId, { v: string; cor?: string; sub?: React.ReactNode }> = {
-    entradas:     { v: R(d.entradas), cor: "text-teal-700", sub: delta(pct(d.entradas, d.entradasAntes)) },
+    entradas:     { v: R(d.recebido), cor: "text-teal-700", sub: d.aReceber > 0 ? `recebido; + ${R(d.aReceber)} a receber` : delta(pct(d.entradas, d.entradasAntes)) },
     saidas:       { v: R(d.saidas), sub: delta(pct(d.saidas, d.saidasAntes), true) },
-    saldo:        { v: R(d.saldo), cor: d.saldo >= 0 ? "text-emerald-700" : "text-red-600", sub: d.saldo >= 0 ? "sobra no período" : "falta no período" },
+    saldo:        { v: R(d.recebido - d.pago), cor: d.recebido >= d.pago ? "text-emerald-700" : "text-red-600",
+                    sub: `recebido − pago; previsto ${R(d.saldo)}` },
+    areceber:     { v: R(d.aReceber), cor: "text-violet-700", sub: d.aReceber > 0 ? "entra no saldo na data marcada" : "nada programado no período" },
     comprometida: { v: comp === null ? "—" : `${comp.toFixed(0)}%`, cor: comp === null ? "text-slate-400" : comp > 90 ? "text-red-600" : comp > 70 ? "text-amber-600" : "text-emerald-700",
                     sub: comp === null ? "sem entradas no período" : comp > 90 ? "acima do seguro" : comp > 70 ? "perto do limite" : "nível saudável" },
     vencidas:     { v: R(soma(d.vencidas)), cor: d.vencidas.length ? "text-red-600" : "text-emerald-700", sub: d.vencidas.length ? `${d.vencidas.length} em atraso, hoje` : "nenhuma em atraso" },
@@ -242,7 +247,7 @@ export default function Dashboard() {
       ];
       return (
         <Secao id="fluxo" nota={d.entradas > 0
-          ? `Pagando tudo, ${d.saldo >= 0 ? "sobram" : "faltam"} R$ ${moeda(Math.abs(d.saldo))}.` : `Total de saídas: R$ ${moeda(d.saidas)}.`}>
+          ? `${d.aReceber > 0 ? "Recebendo e pagando" : "Pagando"} tudo, ${d.saldo >= 0 ? "sobram" : "faltam"} R$ ${moeda(Math.abs(d.saldo))}.` : `Total de saídas: R$ ${moeda(d.saidas)}.`}>
           <div className="flex gap-0.5 h-2.5 rounded-full overflow-hidden bg-slate-100 mb-3">
             {d.saidas > 0 && partes.filter(x => x.v > 0).map(x => <div key={x.r} className={x.c} style={{ width: `${x.v / d.saidas * 100}%` }} />)}
           </div>
@@ -258,7 +263,7 @@ export default function Dashboard() {
       );
     },
     tendencia: () => (
-      <Secao id="tendencia">
+      <Secao id="tendencia" nota="Inclui o que está previsto para entrar e sair até o fim de cada período.">
         <div style={{ height: tendencia.length * 46 + 34 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={tendencia} layout="vertical" barGap={2} margin={{ top: 0, right: 74, left: 0, bottom: 0 }}>
@@ -380,6 +385,7 @@ export default function Dashboard() {
 
   return (
     <motion.div key="overview" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="space-y-4 pb-10">
+      <BotoesRapidos onRapido={onRapido} onManual={() => setShowModal(true)} />
       <div className="grid grid-cols-5 gap-1 bg-slate-100 p-1 rounded-2xl">
         {MODOS.map(([m, nome]) => (
           <button key={m} aria-pressed={modo === m} onClick={() => { setPainel({ ...painel, modo: m }); setAnchor(new Date()); }}
@@ -415,8 +421,6 @@ export default function Dashboard() {
         <button onClick={() => setPersonalizar(true)} className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700">
           <SlidersHorizontal size={14} /> Personalizar
         </button>
-        <button onClick={() => setShowModal(true)} title="Nova despesa" aria-label="Nova despesa"
-          className="bg-emerald-600 text-white p-2.5 rounded-full shadow-lg hover:bg-emerald-700 active:scale-95 transition-transform"><Plus size={18} /></button>
       </div>
 
       <FilterBar categories={categories} responsibles={responsibles} category={filterCat} onCategory={setFilterCat}

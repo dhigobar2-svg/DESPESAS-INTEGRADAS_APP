@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { DataProvider, useData } from "./context/DataContext";
 import { cn, buildSkipSet } from "./lib/utils";
+import { resumoEntradas } from "./lib/entradas";
 import { contasEmAberto, somarDias, valorMensal } from "./lib/vencimentos";
 import Toast from "./components/Toast";
 import LockScreen from "./components/LockScreen";
@@ -102,12 +103,12 @@ function Shell() {
   const recurringTotal = recurring.filter(r => r.active).reduce((s, r) => s + valorMensal(r), 0);
   const recurringCount = recurring.filter(r => r.active).length;
 
-  // Income for current month
-  const incomeMonth = incomes
-    .filter(i => i.date?.startsWith(mm))
-    .reduce((s, i) => s + i.value, 0);
-
-  const balanceMonth = incomeMonth - totalMonth;
+  // Saldo é dinheiro que existe: recebido até hoje menos o que já foi pago. O
+  // que tem data futura (salário do dia 15) entra só na previsão do mês.
+  const { recebido, aReceber } = resumoEntradas(incomes.filter(i => i.date?.startsWith(mm)), today);
+  const pagoMes      = expenses.filter(e => e.paid && e.due_date?.startsWith(mm)).reduce((s, e) => s + e.value, 0);
+  const balanceMonth = recebido - pagoMes;
+  const previstoMes  = recebido + aReceber - totalMonth;
 
   // Apply a navigation state to the UI (used by both in-app navigation and the
   // browser/system back button via popstate).
@@ -495,8 +496,8 @@ function Shell() {
                   <ResumoTile
                     className="border-b border-r border-slate-100 lg:border-b-0"
                     icon={ArrowDown} iconClass="bg-emerald-600"
-                    label="Entradas" valor={dinheiro(incomeMonth)} valorClass="text-emerald-600"
-                    legenda="Total recebido" onClick={goToIncomes}
+                    label="Entradas" valor={dinheiro(recebido)} valorClass="text-emerald-600"
+                    legenda={aReceber > 0 ? `+ ${dinheiro(aReceber)} a receber` : "Recebido no mês"} onClick={goToIncomes}
                   />
                   {/* Seta de tendência (não a seta reta de "Entradas") e virada
                       conforme o sinal: uma seta para cima sobre um saldo negativo
@@ -505,9 +506,9 @@ function Shell() {
                     className="border-b border-slate-100 lg:border-b-0 lg:border-r"
                     icon={balanceMonth >= 0 ? TrendingUp : TrendingDown}
                     iconClass={balanceMonth >= 0 ? "bg-lime-500" : "bg-red-500"}
-                    label="Saldo" valor={dinheiro(balanceMonth, true)}
+                    label="Saldo atual" valor={dinheiro(balanceMonth, true)}
                     valorClass={balanceMonth >= 0 ? "text-emerald-600" : "text-red-600"}
-                    legenda="Entradas − saídas"
+                    legenda={`Previsto no mês: ${dinheiro(previstoMes)}`}
                     onClick={() => handleTabChange("overview")}
                   />
                   <ResumoTile
@@ -582,7 +583,7 @@ function Shell() {
               <Loader2 className="animate-spin text-emerald-500" size={32} />
             </div>
           }>
-            {activeTab === "overview"  && <Dashboard />}
+            {activeTab === "overview"  && <Dashboard onRapido={setRapido} />}
             {activeTab === "expenses"  && (
               <ExpenseList
                 key={`exp-${expensesNonce}`}

@@ -59,6 +59,8 @@ interface DataContextValue {
   saveExpense:      (expense: Expense, isEdit: boolean, toastMsg?: string) => void;
   /** Grava um lote (parcelas, lançamento por voz/foto) num envio e aviso só. */
   lancarDespesas:   (linhas: Expense[], recorrentes: RecurringExpense[], mensagem: string) => void;
+  /** Igual, para entradas. Data futura = programada: só entra no saldo no dia. */
+  lancarEntradas:   (linhas: Income[], modelos: RecurringIncome[], mensagem: string) => void;
   /** Ignora UMA ocorrência de recorrência, sem desligar as próximas. */
   pularOcorrencia:  (conta: Conta) => void;
   deleteItem:       (table: string, id: string) => Promise<unknown>;
@@ -1026,6 +1028,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (mensagem) addToast("success", mensagem);
   }, [syncWithServer, addToast]);
 
+  const lancarEntradas = useCallback((linhas: Income[], modelos: RecurringIncome[], mensagem: string) => {
+    if (!linhas.length) return;
+    const juntar = <T extends { id: string }>(prev: T[], novas: T[], chave: string) => {
+      const ids = new Set(novas.map(l => l.id));
+      const updated = [...prev.filter(x => !ids.has(x.id)), ...novas];
+      lsSet(chave, updated);
+      return updated;
+    };
+    setIncomes(prev => juntar(prev, linhas, "incomes"));
+    if (modelos.length) setRecurringIncomes(prev => juntar(prev, modelos, "recurringIncomes"));
+    syncWithServer(modelos.length ? { incomes: linhas, recurringIncomes: modelos } : { incomes: linhas });
+    if (mensagem) addToast("success", mensagem);
+  }, [syncWithServer, addToast]);
+
   const pularOcorrencia = useCallback((conta: Conta) => {
     const tpl = recurring.find(x => x.id === conta.recurring_id);
     if (!tpl) return;
@@ -1302,7 +1318,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       return updated;
     });
     syncWithServer({ incomes: [inc] });
-    addToast("success", isEdit ? "Entrada atualizada!" : "Entrada adicionada!");
+    const futura = inc.date > format(new Date(), "yyyy-MM-dd");
+    addToast("success", futura ? `Entrada programada para ${inc.date.split("-").reverse().join("/")}.`
+      : isEdit ? "Entrada atualizada!" : "Entrada adicionada!");
   }, [syncWithServer, addToast]);
 
   saveIncomeRef.current = saveIncome;
@@ -1414,7 +1432,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     deviceUser, setDeviceUser,
     pendingCount, toasts,
     valoresOcultos, alternarValores, moeda,
-    saveExpense, lancarDespesas, pularOcorrencia, deleteItem, excluirVarias, togglePaid, marcarPagas, forceSync, signIn, signOut, saveProfile,
+    saveExpense, lancarDespesas, lancarEntradas, pularOcorrencia, deleteItem, excluirVarias, togglePaid, marcarPagas, forceSync, signIn, signOut, saveProfile,
     saveCategory, saveResponsible, saveBudget, saveRecurring,
     saveIncome, saveIncomeType, saveRecurringIncome, saveNote, restoreBackup,
     readPhoto, addToast, dismissToast,

@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { format } from "date-fns";
 import { motion } from "motion/react";
-import { AlertTriangle, Camera, Check, Images, Loader2, Mic, Plus, Square, Trash2, X } from "lucide-react";
+import { AlertTriangle, Camera, Check, Loader2, Mic, Plus, Square, Trash2, X } from "lucide-react";
 import { useData } from "../context/DataContext";
-import type { Expense, RecurringExpense } from "../types";
+import type { Expense, Income, RecurringExpense, RecurringIncome } from "../types";
 import { interpretarFala, interpretarRecibo, type Rascunho } from "../lib/interpretar";
 import { cn, formatCurrency, generateId, gerarParcelas } from "../lib/utils";
 import CurrencyInput from "./CurrencyInput";
@@ -16,34 +16,46 @@ export type EntradaRapida =
 
 // ─── Botões de entrada ────────────────────────────────────────────────────────
 
-/** Falar · Foto · Print · Digitar — um toque leva direto à captura. */
+/** Aparência única de todo botão de inclusão do app. */
+export const CARTAO_INCLUIR = "card flex items-center justify-center text-xs font-bold text-slate-700 cursor-pointer hover:bg-slate-50 active:scale-95 transition-all focus-within:ring-2 focus-within:ring-emerald-400";
+export const ICONE_INCLUIR  = "w-11 h-11 rounded-full flex items-center justify-center text-white shrink-0";
+
+/**
+ * Falar · Foto · Digitar — a barra de inclusão padrão, igual em todas as abas.
+ * "Foto" não usa `capture`: assim o próprio celular oferece Fototeca, Tirar
+ * Foto e Escolher Arquivos num botão só.
+ */
 export function BotoesRapidos({ onRapido, onManual }: {
   onRapido: (e: EntradaRapida) => void; onManual: () => void;
 }) {
-  const escolher = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const arquivos = Array.from(e.target.files ?? []);
-    e.target.value = "";
-    if (arquivos.length) onRapido({ tipo: "arquivos", arquivos });
-  };
-  const estilo = "card flex flex-col items-center justify-center gap-1.5 py-3 text-xs font-bold text-slate-700 cursor-pointer hover:bg-slate-50 active:scale-95 transition-all focus-within:ring-2 focus-within:ring-emerald-400";
-  const icone  = "w-11 h-11 rounded-full flex items-center justify-center text-white";
+  const estilo = cn(CARTAO_INCLUIR, "flex-col gap-1.5 py-3");
   return (
-    <div className="grid grid-cols-4 gap-2">
+    <div className="grid grid-cols-3 gap-2.5">
       <button className={estilo} onClick={() => onRapido({ tipo: "voz" })}>
-        <span className={cn(icone, "bg-emerald-600")}><Mic size={20} /></span> Falar
+        <span className={cn(ICONE_INCLUIR, "bg-emerald-600")}><Mic size={20} /></span> Falar
       </button>
       <label className={estilo}>
-        <span className={cn(icone, "bg-blue-600")}><Camera size={20} /></span> Foto
-        <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={escolher} aria-label="Tirar foto da despesa" />
-      </label>
-      <label className={estilo}>
-        <span className={cn(icone, "bg-violet-600")}><Images size={20} /></span> Print
-        <input type="file" accept="image/*" multiple className="sr-only" onChange={escolher} aria-label="Escolher print ou imagem" />
+        <span className={cn(ICONE_INCLUIR, "bg-blue-600")}><Camera size={20} /></span> Foto
+        <input type="file" accept="image/*" multiple className="sr-only" aria-label="Foto ou print"
+          onChange={e => {
+            const arquivos = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            if (arquivos.length) onRapido({ tipo: "arquivos", arquivos });
+          }} />
       </label>
       <button className={estilo} onClick={onManual}>
-        <span className={cn(icone, "bg-slate-600")}><Plus size={20} /></span> Digitar
+        <span className={cn(ICONE_INCLUIR, "bg-slate-600")}><Plus size={20} /></span> Digitar
       </button>
     </div>
+  );
+}
+
+/** Mesma aparência, para cadastros simples (categoria, responsável, tipo). */
+export function BotaoIncluir({ rotulo, onClick }: { rotulo: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className={cn(CARTAO_INCLUIR, "w-full gap-3 py-2.5")}>
+      <span className={cn(ICONE_INCLUIR, "bg-slate-600")}><Plus size={20} /></span> {rotulo}
+    </button>
   );
 }
 
@@ -74,8 +86,23 @@ const ERRO_FALA: Record<string, string> = {
 type Item = Rascunho & { id: string };
 type Fase = "captura" | "lendo" | "revisao";
 
-export default function LancamentoRapido({ entrada, onClose }: { entrada: EntradaRapida; onClose: () => void }) {
-  const { categories, responsibles, expenses, deviceUser, lancarDespesas, addToast } = useData();
+const TEXTOS = {
+  despesa: { fale: "Fale a despesa",  um: "despesa",  varios: "despesas", exemplo: "Mercado 52 reais e farmácia 30 reais",
+    dica: "Pode dizer várias de uma vez, com data, parcelas e quem gastou: “conta de luz 180 reais vence dia 10”, “sofá 1.500 reais em 10 vezes”, “academia 120 reais todo dia 5”." },
+  entrada: { fale: "Fale a entrada",  um: "entrada",  varios: "entradas", exemplo: "Recebi 900 reais de aluguel",
+    dica: "Pode dizer várias de uma vez, com data e repetição: “salário 5 mil reais todo dia 5”, “vou receber 800 reais dia 15”. Com data futura, só entra no saldo no dia." },
+  nota:    { fale: "Fale a nota",     um: "nota",     varios: "notas",    exemplo: "Comprar o presente no sábado",
+    dica: "O que você disser vira o texto de uma nova nota." },
+};
+
+export default function LancamentoRapido({ entrada, onClose, destino = "despesa", onTexto }: {
+  entrada: EntradaRapida; onClose: () => void;
+  destino?: "despesa" | "entrada" | "nota";
+  /** Só para `nota`: recebe o texto falado ou lido da imagem. */
+  onTexto?: (texto: string) => void;
+}) {
+  const { categories, responsibles, expenses, incomes, incomeTypes, deviceUser, lancarDespesas, lancarEntradas, addToast } = useData();
+  const T = TEXTOS[destino], ehEntrada = destino === "entrada";
   const [fase,      setFase]      = useState<Fase>(entrada.tipo === "arquivos" ? "lendo" : "captura");
   const [texto,     setTexto]     = useState(entrada.tipo === "texto" ? entrada.texto : "");
   const [ouvindo,   setOuvindo]   = useState(false);
@@ -88,10 +115,19 @@ export default function LancamentoRapido({ entrada, onClose }: { entrada: Entrad
   textoRef.current = texto;
 
   const hoje = format(new Date(), "yyyy-MM-dd");
-  const ctx  = { hoje, categories, responsibles, expenses, deviceUser };
+  const opcoes = ehEntrada ? incomeTypes : categories;
+  const ctx  = {
+    hoje, responsibles, deviceUser, entrada: ehEntrada, categories: opcoes,
+    // As entradas anteriores ensinam tipo e responsável, como as despesas fazem.
+    expenses: ehEntrada ? incomes.map(i => ({
+      id: i.id, category_id: i.type, description: i.description, date: i.date, due_date: i.date,
+      value: i.value, responsible_id: i.responsible_id ?? "", paid: 1,
+    })) : expenses,
+  };
   const comId = (r: Rascunho): Item => ({ ...r, id: generateId() });
 
   const revisar = (t: string) => {
+    if (destino === "nota") { onTexto?.(t.trim()); onClose(); return; }
     const novos = interpretarFala(t, ctx).map(comId);
     if (!novos.length) { setAviso("Diga o que foi e o valor. Ex.: “mercado, 52 reais”."); return; }
     setItens(prev => [...prev, ...novos]);
@@ -132,12 +168,18 @@ export default function LancamentoRapido({ entrada, onClose }: { entrada: Entrad
       if (entrada.tipo === "texto") { setItens([comId(interpretarRecibo(entrada.texto, ctx))]); setFase("revisao"); }
       if (entrada.tipo === "arquivos") {
         import("../lib/leitorFoto").then(m => m.lerFotos(entrada.arquivos, setProgresso)).then(textos => {
+          if (destino === "nota") {
+            const t = textos.map(x => x.trim()).filter(Boolean).join("\n\n");
+            if (!t) addToast("info", "Não encontrei texto nessa imagem.");
+            onTexto?.(t); onClose(); return;
+          }
           const lidos = textos.map((t, i) => comId(interpretarRecibo(i === 0 && entrada.texto ? `${entrada.texto}\n${t}` : t, ctx)));
           if (lidos.some(x => x.value === undefined)) setAviso("Não consegui ler o valor na imagem. Complete o que faltou.");
           setItens(lidos);
           setFase("revisao");
         }).catch(err => {
           console.error("Leitura da imagem falhou", err);
+          if (destino === "nota") { addToast("error", "Não consegui ler essa imagem."); onClose(); return; }
           setAviso(navigator.onLine
             ? "Não consegui abrir essa imagem. Preencha os dados abaixo ou tente outra."
             : "O leitor de fotos precisa de internet na primeira vez. Preencha os dados abaixo.");
@@ -152,12 +194,38 @@ export default function LancamentoRapido({ entrada, onClose }: { entrada: Entrad
 
   const mudar = (id: string, p: Partial<Item>) => setItens(prev => prev.map(i => i.id === id ? { ...i, ...p } : i));
   const falta = (i: Item) => !i.description.trim() || !i.value || i.value <= 0 || !i.due_date;
-  const repetida = (i: Item) => expenses.some(e => e.due_date === i.due_date &&
+  const repetida = (i: Item) => ctx.expenses.some(e => e.due_date === i.due_date &&
     Math.abs(e.value - (i.value ?? 0)) < 0.01 && (e.description ?? "").toLowerCase() === i.description.trim().toLowerCase());
+
+  const salvarEntradas = () => {
+    const linhas: Income[] = [], modelos: RecurringIncome[] = [];
+    for (const i of itens) {
+      const base: Income = {
+        id: i.id, description: i.description.trim(), value: i.value!, date: i.due_date, type: i.category_id || "outro",
+        responsible_id: i.responsible_id || undefined, notes: i.notes || undefined, recurring: 0,
+        created_by: deviceUser || undefined,
+      };
+      if (i.repetir) {
+        base.recurring_income_id = generateId();
+        modelos.push({
+          id: base.recurring_income_id, description: base.description, value: base.value, type: base.type,
+          responsible_id: base.responsible_id, day_of_month: Number(base.date.slice(8, 10)), active: 1,
+          ...partesFrequencia(i.repetir), start_date: base.date,
+        });
+      }
+      linhas.push(base);
+    }
+    const [l] = linhas;
+    lancarEntradas(linhas, modelos, linhas.length > 1 ? `${linhas.length} entradas lançadas!`
+      : l.date > hoje ? `Entrada programada para ${l.date.split("-").reverse().join("/")}: R$ ${formatCurrency(l.value)}`
+      : `Entrada lançada: ${l.description}, R$ ${formatCurrency(l.value)}`);
+    onClose();
+  };
 
   const salvar = () => {
     setTentou(true);
     if (itens.some(falta)) { setAviso("Complete a descrição e o valor destacados."); return; }
+    if (ehEntrada) { salvarEntradas(); return; }
     const linhas: Expense[] = [], recorrentes: RecurringExpense[] = [];
     for (const i of itens) {
       const base: Expense = {
@@ -178,7 +246,7 @@ export default function LancamentoRapido({ entrada, onClose }: { entrada: Entrad
       linhas.push(base);
     }
     lancarDespesas(linhas, recorrentes, itens.length === 1
-      ? `${itens[0].description.trim()} lançada: R$ ${formatCurrency(itens[0].value!)}`
+      ? `Despesa lançada: ${itens[0].description.trim()}, R$ ${formatCurrency(itens[0].value!)}`
       : `${itens.length} despesas lançadas!`);
     if (!responsibles.length) addToast("info", "Cadastre os responsáveis em Configurações para separar quem gastou.");
     onClose();
@@ -192,7 +260,7 @@ export default function LancamentoRapido({ entrada, onClose }: { entrada: Entrad
         className="relative w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92vh] flex flex-col">
         <div className="flex items-center justify-between px-5 pt-5 pb-3">
           <h2 className="text-lg font-black tracking-tight">
-            {fase === "revisao" ? "Confira e lance" : fase === "lendo" ? "Lendo a imagem…" : "Fale a despesa"}
+            {fase === "revisao" ? "Confira e lance" : fase === "lendo" ? "Lendo a imagem…" : T.fale}
           </h2>
           <button onClick={onClose} aria-label="Fechar" className="p-2 -mr-2 text-slate-400 hover:text-slate-700"><X size={20} /></button>
         </div>
@@ -222,10 +290,9 @@ export default function LancamentoRapido({ entrada, onClose }: { entrada: Entrad
               </button>
               <p className="text-center text-sm font-bold text-slate-600">{ouvindo ? "Ouvindo…" : "Toque para falar"}</p>
               <textarea value={texto} onChange={e => setTexto(e.target.value)} rows={3} className="input resize-none"
-                aria-label="O que foi dito" placeholder="Mercado 52 reais e farmácia 30 reais" />
+                aria-label="O que foi dito" placeholder={T.exemplo} />
               <p className="text-xs text-slate-500 leading-relaxed">
-                Pode dizer várias de uma vez, com data, parcelas e quem gastou:
-                “conta de luz 180 reais vence dia 10”, “sofá 1.500 reais em 10 vezes”, “academia 120 reais todo dia 5”.
+                {T.dica}
               </p>
             </>
           )}
@@ -250,14 +317,15 @@ export default function LancamentoRapido({ entrada, onClose }: { entrada: Entrad
                     className={cn("font-black", (!i.value || i.value <= 0) && "border-amber-400")} />
                 </div>
                 <div className="min-w-0">
-                  <label className="label" htmlFor={`v-${i.id}`}>{i.paid ? "Data" : "Vencimento"}</label>
+                  <label className="label" htmlFor={`v-${i.id}`}>{ehEntrada || i.paid ? "Data" : "Vencimento"}</label>
                   <input id={`v-${i.id}`} type="date" className="input" value={i.due_date}
                     onChange={e => mudar(i.id, { due_date: e.target.value, ...(i.paid ? { date: e.target.value } : {}) })} />
                 </div>
                 <div className="min-w-0">
-                  <label className="label" htmlFor={`c-${i.id}`}>Categoria</label>
+                  <label className="label" htmlFor={`c-${i.id}`}>{ehEntrada ? "Tipo" : "Categoria"}</label>
                   <select id={`c-${i.id}`} className="input" value={i.category_id} onChange={e => mudar(i.id, { category_id: e.target.value })}>
-                    {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    {!opcoes.length && <option value="">Outro</option>}
+                    {opcoes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                 </div>
                 <div className="min-w-0">
@@ -267,15 +335,15 @@ export default function LancamentoRapido({ entrada, onClose }: { entrada: Entrad
                     {!responsibles.length && <option value="">Nenhum</option>}
                   </select>
                 </div>
-                <div className="min-w-0">
+                {!ehEntrada && <div className="min-w-0">
                   <label className="label" htmlFor={`p-${i.id}`}>Parcelas</label>
                   <select id={`p-${i.id}`} className="input" value={i.parcelas}
                     onChange={e => mudar(i.id, { parcelas: Number(e.target.value), repetir: "" })}>
                     <option value={1}>À vista</option>
                     {Array.from({ length: 59 }, (_, k) => k + 2).map(n => <option key={n} value={n}>{n}×</option>)}
                   </select>
-                </div>
-                <div className="min-w-0">
+                </div>}
+                <div className={cn("min-w-0", ehEntrada && "col-span-2")}>
                   <label className="label" htmlFor={`f-${i.id}`}>Repetir</label>
                   <select id={`f-${i.id}`} className="input" value={i.repetir}
                     onChange={e => mudar(i.id, { repetir: e.target.value, parcelas: 1 })}>
@@ -284,11 +352,15 @@ export default function LancamentoRapido({ entrada, onClose }: { entrada: Entrad
                   </select>
                 </div>
               </div>
-              <label className="flex items-center gap-3 text-sm font-bold text-slate-700">
+              {ehEntrada ? i.due_date > hoje && (
+                <p className="text-[12px] font-bold text-violet-700 bg-violet-50 rounded-xl px-3 py-2">
+                  A receber: só entra no saldo em {i.due_date.split("-").reverse().join("/")}.
+                </p>
+              ) : <label className="flex items-center gap-3 text-sm font-bold text-slate-700">
                 <input type="checkbox" className="w-5 h-5 accent-emerald-600" checked={!!i.paid}
                   onChange={e => mudar(i.id, { paid: e.target.checked ? 1 : 0 })} />
                 Já está pago
-              </label>
+              </label>}
               {repetida(i) && (
                 <p className="text-[12px] font-bold text-amber-700 flex items-center gap-1.5">
                   <AlertTriangle size={14} /> Já existe uma igual nessa data.
@@ -306,11 +378,11 @@ export default function LancamentoRapido({ entrada, onClose }: { entrada: Entrad
 
         <div className="p-5 pt-3 border-t border-slate-100" style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)" }}>
           {fase === "captura" && (
-            <button disabled={!texto.trim() || ouvindo} onClick={() => revisar(texto)} className="btn-primary w-full py-4 disabled:opacity-40">Continuar</button>
+            <button disabled={!texto.trim() || ouvindo} onClick={() => revisar(texto)} className="btn-primary w-full py-4 disabled:opacity-40">{destino === "nota" ? "Criar nota" : "Continuar"}</button>
           )}
           {fase === "revisao" && (
             <button onClick={salvar} className="btn-primary w-full py-4 flex items-center justify-center gap-2">
-              <Check size={18} /> {itens.length > 1 ? `Lançar ${itens.length} despesas` : "Lançar despesa"}
+              <Check size={18} /> {itens.length > 1 ? `Lançar ${itens.length} ${T.varios}` : `Lançar ${T.um}`}
             </button>
           )}
           {fase === "lendo" && <button onClick={onClose} className="btn-secondary w-full py-4">Cancelar</button>}

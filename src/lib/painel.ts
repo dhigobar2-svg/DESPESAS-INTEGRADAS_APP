@@ -7,7 +7,8 @@ import { diasEntre, somarDias } from "./vencimentos";
 export const CARTOES = {
   entradas:       "Entradas",
   saidas:         "Saídas",
-  saldo:          "Saldo",
+  saldo:          "Saldo atual",
+  areceber:       "A receber",
   comprometida:   "Renda comprometida",
   vencidas:       "Contas vencidas",
   proximos7:      "Vence em 7 dias",
@@ -39,7 +40,7 @@ export interface Painel {
   modo: Modo; de: string; ate: string;
 }
 
-const LIGADOS: string[] = ["entradas", "saidas", "saldo", "comprometida", "vencidas", "proximos7",
+const LIGADOS: string[] = ["entradas", "saidas", "saldo", "areceber", "comprometida", "vencidas", "proximos7",
   "diagnostico", "fluxo", "tendencia", "categorias", "variacao", "orcamentos", "projecao", "parcelamentos"];
 const itens = <T extends string>(o: Record<T, string>): Item<T>[] =>
   (Object.keys(o) as T[]).map(id => ({ id, on: LIGADOS.includes(id) }));

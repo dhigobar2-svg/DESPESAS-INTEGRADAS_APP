@@ -5,6 +5,7 @@ import type { Expense, RecurringExpense } from "../types";
 import { findRecurringDuplicates, gerarParcelas } from "./utils";
 import { contasEmAberto, ocorrenciasPrevistas, ordenarPorUrgencia, recolherParcelas, valorMensal } from "./vencimentos";
 import { montarAviso } from "./avisos";
+import { entradasPrevistas, resumoEntradas } from "./entradas";
 import { interpretarFala, interpretarRecibo, lerBoleto, numerosPorExtenso, type Contexto } from "./interpretar";
 
 const HOJE = "2026-12-22"; // terça-feira
@@ -53,8 +54,16 @@ test("aviso traz nome, valor e prazo; filtra por responsável", () => {
     expenses: [desp({ id: "a", description: "Luz", value: 180.5 }),
                desp({ id: "b", description: "Água", value: 90, due_date: "2026-12-19", responsible_id: "r2" })] };
   const a = montarAviso(dados, HOJE, { dias: 3, escopo: "todas" })!;
-  assert.equal(a.titulo, "1 a vencer: R$ 180,50 · 1 vencida: R$ 90,00");
-  assert.match(a.corpo, /Luz — R\$ 180,50, vence HOJE\n• Água — R\$ 90,00, venceu há 3 dias/);
+  assert.equal(a.titulo, "2 contas em aberto: R$ 270,50");
+  assert.equal(a.corpo, "🟡 Luz R$ 180,50 · hoje\n🔴 Água R$ 90,00 · 19/12");
+  const muitas = Array.from({ length: 7 }, (_, i) => desp({ id: `m${i}`, description: "Uma descrição bem comprida" }));
+  const linhas = montarAviso({ ...dados, expenses: muitas }, HOJE, { dias: 3, escopo: "todas" })!.corpo.split("\n");
+  assert.equal(linhas.length, 4);
+  assert.ok(linhas.every(l => l.length <= 36), linhas.join("|"));
+  assert.equal(linhas[3], "+ 4 contas · R$ 40,00");
+  const uma = montarAviso({ ...dados, expenses: [desp({ description: "DARF", value: 387.91, due_date: "2026-12-23" })] },
+    HOJE, { dias: 3, escopo: "todas" })!;
+  assert.deepEqual(uma, { titulo: "DARF: R$ 387,91", corpo: "🟡 Vence amanhã" });
   assert.doesNotMatch(montarAviso(dados, HOJE, { dias: 3, escopo: "minhas", usuario: "Ana" })!.corpo, /Água/);
   assert.equal(montarAviso({ ...dados, expenses: [] }, HOJE, { dias: 3, escopo: "todas" }), null);
 });
@@ -107,4 +116,26 @@ test("linha digitável do boleto: valor, vencimento e dígito verificador", () =
   assert.equal(lerBoleto(l, "2007-12-20")!.value, 1);
   assert.equal(lerBoleto(l, "2007-12-20")!.due_date, "2007-12-31");
   assert.equal(lerBoleto(l.replace("50095", "50096"), HOJE), undefined);
+});
+
+test("entrada só vira saldo na data; recorrente futura fica prevista", () => {
+  const ent = (id: string, date: string, value: number) => ({ id, date, value, description: id, type: "s", recurring: 0 });
+  const lista = [ent("a", "2026-12-02", 100), ent("b", HOJE, 50), ent("c", "2026-12-23", 900)];
+  assert.deepEqual(resumoEntradas(lista, HOJE), { recebido: 150, aReceber: 900, total: 1050 });
+  assert.equal(resumoEntradas(lista, "2026-12-23").recebido, 1050);
+  const modelo = { id: "m", description: "Salário", value: 5000, type: "s", day_of_month: 5, active: 1, start_date: "2027-01-05" };
+  assert.deepEqual(entradasPrevistas([], [modelo], vazio, HOJE, "2027-02-28").map(e => e.date), ["2027-01-05", "2027-02-05"]);
+  assert.equal(entradasPrevistas([], [modelo], new Set(["m_2027-01"]), HOJE, "2027-01-31").length, 0);
+});
+
+test("entrada por fala e por comprovante", () => {
+  const c: Contexto = { ...ctx, entrada: true, expenses: [],
+    categories: ["Salário", "Aluguel SM", "PPR"].map((name, i) => ({ id: String(i + 1), name, color: "#000" })) };
+  const ler = (t: string) => interpretarFala(t, c).map(r => [r.description, r.value, r.due_date, r.category_id, r.repetir]);
+  assert.deepEqual(ler("recebi 900 reais de aluguel dia 10"), [["Aluguel", 900, "2026-12-10", "2", ""]]);
+  assert.deepEqual(ler("salário cinco mil reais todo dia 5"), [["Salário", 5000, "2027-01-05", "1", "monthly-1"]]);
+  assert.deepEqual(ler("vou receber PPR de 3 mil reais dia 15 de janeiro"), [["PPR", 3000, "2027-01-15", "3", ""]]);
+  const r = interpretarRecibo("Pix recebido\nValor R$ 250,00\n20/12/2026\nDe\nMaria da Silva\nPara\nAna Souza", c);
+  assert.deepEqual([r.description, r.value, r.due_date], ["Maria da Silva", 250, "2026-12-20"]);
+  assert.equal(interpretarRecibo("Você recebeu um Pix de R$ 80,00 de JOÃO LIMA em 21/12/2026", c).description, "João Lima");
 });

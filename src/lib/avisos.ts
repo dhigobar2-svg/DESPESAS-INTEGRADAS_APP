@@ -15,18 +15,20 @@ export interface PreferenciasAviso {
 
 export interface Aviso { titulo: string; corpo: string }
 
-const MAX_LINHAS = 6;
+// A tela bloqueada mostra poucas linhas, e cada uma tem ~36 caracteres no
+// iPhone (medido num aviso real); o nome encurta para o valor e o prazo caberem. Por isso: uma conta por linha, a cor diz a situação e o prazo é curto.
+const MAX_LINHAS = 4;
+const MAX_LINHA  = 36;
 
-const quando = (hoje: string, due: string): string => {
+const curto = (s: string, max: number) => s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
+const nome  = (c: Conta) => c.description?.trim() || "Sem descrição";
+const reais = (v: number) => `R$ ${formatCurrency(v)}`;
+const soma  = (l: Conta[]) => reais(l.reduce((s, e) => s + e.value, 0));
+
+const prazo = (hoje: string, due: string): string => {
   const d = diasEntre(hoje, due);
-  if (d < -1)  return `venceu há ${-d} dias`;
-  if (d === -1) return "venceu ontem";
-  if (d === 0) return "vence HOJE";
-  if (d === 1) return "vence amanhã";
-  return `vence ${due.slice(8, 10)}/${due.slice(5, 7)}`;
+  return d === 0 ? "hoje" : d === 1 ? "amanhã" : d === -1 ? "ontem" : `${due.slice(8, 10)}/${due.slice(5, 7)}`;
 };
-
-const soma = (l: Conta[]) => formatCurrency(l.reduce((s, e) => s + e.value, 0));
 
 /** Monta o aviso com nome e valor de cada conta; `null` = nada a avisar. */
 export function montarAviso(
@@ -48,19 +50,29 @@ export function montarAviso(
   const vencidas = contas.filter(c => c.due_date < hoje);
   const aVencer  = contas.filter(c => c.due_date >= hoje);
 
-  const partes: string[] = [];
-  if (aVencer.length)  partes.push(`${aVencer.length} a vencer: R$ ${soma(aVencer)}`);
-  if (vencidas.length) partes.push(`${vencidas.length} vencida${vencidas.length > 1 ? "s" : ""}: R$ ${soma(vencidas)}`);
+  // Uma conta só: o título já diz tudo.
+  if (contas.length === 1) {
+    const c = contas[0], d = diasEntre(hoje, c.due_date);
+    return {
+      titulo: `${nome(c)}: ${reais(c.value)}`,
+      corpo: d < 0 ? `🔴 Venceu ${d === -1 ? "ontem" : `há ${-d} dias`}`
+        : `🟡 Vence ${d <= 1 ? prazo(hoje, c.due_date) : `em ${d} dias (${prazo(hoje, c.due_date)})`}`,
+    };
+  }
 
   // O que vence primeiro no topo: hoje e próximos dias, depois as atrasadas
   // (da mais recente para a mais antiga).
   const ordem  = [...aVencer, ...[...vencidas].reverse()];
-  const linhas = ordem.slice(0, MAX_LINHAS).map(c => {
-    const parcela = c.installment_total && c.installment_total > 1
-      ? ` (${c.installment_no}/${c.installment_total})` : "";
-    return `• ${c.description || "Sem descrição"}${parcela} — R$ ${formatCurrency(c.value)}, ${quando(hoje, c.due_date)}`;
-  });
-  if (ordem.length > MAX_LINHAS) linhas.push(`… e mais ${ordem.length - MAX_LINHAS}`);
+  const linha  = (c: Conta) => {
+    const n = c.installment_total && c.installment_total > 1 ? ` ${c.installment_no}/${c.installment_total}` : "";
+    const fim = `${n} ${reais(c.value)} · ${prazo(hoje, c.due_date)}`;
+    return `${c.due_date < hoje ? "🔴" : "🟡"} ${curto(nome(c), Math.max(8, MAX_LINHA - 3 - fim.length))}${fim}`;
+  };
+  const cabem  = ordem.length > MAX_LINHAS ? MAX_LINHAS - 1 : ordem.length;
+  const linhas = ordem.slice(0, cabem).map(linha);
+  const resto  = ordem.slice(cabem);
+  if (resto.length) linhas.push(`+ ${resto.length} contas · ${soma(resto)}`);
 
-  return { titulo: partes.join(" · "), corpo: linhas.join("\n") };
+  const situacao = !vencidas.length ? "a vencer" : !aVencer.length ? "vencidas" : "em aberto";
+  return { titulo: `${contas.length} contas ${situacao}: ${soma(contas)}`, corpo: linhas.join("\n") };
 }

@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Plus, Trash2, NotebookPen, Search, ChevronLeft } from "lucide-react";
+import { Trash2, NotebookPen, Search, ChevronLeft } from "lucide-react";
 import { useData } from "../context/DataContext";
 import { generateId } from "../lib/utils";
 import { Note } from "../types";
+import LancamentoRapido, { BotoesRapidos, type EntradaRapida } from "./LancamentoRapido";
 
 // Always shows full dd/MM/yyyy; adds time for today
 function formatDate(iso: string): string {
@@ -49,8 +50,9 @@ export default function Notes() {
     )
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 
-  const openNew = () => {
-    setEditing({ id: generateId(), title: "", content: "", updated_at: new Date().toISOString() });
+  const [rapido, setRapido] = useState<EntradaRapida | null>(null);
+  const openNew = (content = "") => {
+    setEditing({ id: generateId(), title: "", content, updated_at: new Date().toISOString() });
     setIsNew(true);
   };
 
@@ -115,6 +117,9 @@ export default function Notes() {
       initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}
       className="pb-24"
     >
+      <div className="mb-5"><BotoesRapidos onRapido={setRapido} onManual={() => openNew()} /></div>
+      {rapido && <LancamentoRapido entrada={rapido} destino="nota" onTexto={t => { if (t) openNew(t); }} onClose={() => setRapido(null)} />}
+
       {/* Contagem — o título da tela vive no cabeçalho verde do App */}
       <div className="flex items-center justify-end mb-5">
         <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
@@ -146,7 +151,7 @@ export default function Notes() {
             {notes.length === 0 ? "Nenhuma nota ainda" : "Nenhuma nota encontrada"}
           </p>
           <p className="text-slate-400 text-sm">
-            {notes.length === 0 ? "Toque no + para criar sua primeira nota" : "Tente outro termo de busca"}
+            {notes.length === 0 ? "Use Falar, Foto ou Digitar para criar a primeira" : "Tente outro termo de busca"}
           </p>
         </div>
       ) : (
@@ -197,14 +202,6 @@ export default function Notes() {
           </AnimatePresence>
         </div>
       )}
-
-      {/* FAB */}
-      <button
-        onClick={openNew}
-        className="fixed bottom-6 right-6 bg-amber-500 text-white p-4 rounded-full shadow-xl shadow-amber-500/30 hover:bg-amber-600 active:scale-95 transition-all z-40"
-      >
-        <Plus size={24} />
-      </button>
 
       {/* ── Full-screen editor ───────────────────────────────────────────────── */}
       <AnimatePresence>

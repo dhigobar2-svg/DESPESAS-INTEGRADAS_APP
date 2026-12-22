@@ -27,6 +27,11 @@ export interface Contexto {
   responsibles: Responsible[];
   expenses: Expense[];
   deviceUser: string;
+  /**
+   * Interpretar como ENTRADA (receita). `categories` traz os tipos de entrada e
+   * `expenses` as entradas já lançadas; `category_id` do rascunho é o tipo.
+   */
+  entrada?: boolean;
 }
 
 /** Minúsculas e sem acento. Mantém o comprimento (1 caractere → 1 caractere). */
@@ -221,6 +226,11 @@ function palpites(desc: string, textoTodo: string, ctx: Contexto) {
 
   const citada = ctx.categories.find(c => normal(textoTodo).includes(`categoria ${normal(c.name)}`));
   const porPista = () => {
+    if (ctx.entrada) {
+      const ditas = new Set(chaves(n));
+      return ctx.categories.find(c => n.includes(normal(c.name)))?.id
+        ?? ctx.categories.find(c => chaves(c.name).some(k => ditas.has(k)))?.id;
+    }
     for (const fonte of [normal(desc), n]) {
       for (const [re, nomes] of PISTAS) {
         if (!re.test(fonte)) continue;
@@ -254,6 +264,7 @@ const maiuscula = (s: string) => s ? s[0].toUpperCase() + s.slice(1) : s;
 // ─── Fala ─────────────────────────────────────────────────────────────────────
 
 const VERBOS = /\b(?:eu |a gente |nos )?(?:gastei|gastamos|paguei|pagamos|pago|comprei|compramos|lanc[ae]r?|adicion[ae]r?|registr[ae]r?|anot[ae]r?|coloc[ae]r?|cadastr[ae]r?|inclui[r]?|foi|foram|custou|deu|ja|tenho que pagar|preciso pagar|pagar|nova|novo)\b/g;
+const VERBOS_ENTRADA = /\b(?:eu |a gente |nos )?(?:recebi|recebemos|recebeu|vou receber|vamos receber|a receber|receber|ganhei|ganhamos|entrou|entraram|vai entrar|caiu|vai cair|lanc[ae]r?|adicion[ae]r?|registr[ae]r?|anot[ae]r?|cadastr[ae]r?|nova entrada|entrada|nova receita|receita)\b/g;
 const MEIOS: [RegExp, string][] = [
   [/\b(?:no|com o|pelo|via|em|de)? ?cartao de credito\b|\bno credito\b/, "Cartão de crédito"],
   [/\b(?:no|com o|pelo|via|em|de)? ?cartao de debito\b|\bno debito\b/,   "Débito"],
@@ -293,16 +304,19 @@ function interpretarTrecho(original: string, ctx: Contexto): Rascunho {
 
   // Parcelas: "em 3 vezes", "3x de 100", "10 parcelas".
   let parcelas = 1, valorEhTotal = true, value: number | undefined;
-  const mp = tirar(new RegExp(String.raw`\b(?:parcelad[ao] |dividid[ao] )?(?:em )?(\d{1,2}) ?(?:x|vezes|parcelas)\b(?: (?:iguais )?de (?:r\$ ?)?(${VALOR})(?: ?reais)?)?`));
+  const mp = ctx.entrada ? null : tirar(new RegExp(String.raw`\b(?:parcelad[ao] |dividid[ao] )?(?:em )?(\d{1,2}) ?(?:x|vezes|parcelas)\b(?: (?:iguais )?de (?:r\$ ?)?(${VALOR})(?: ?reais)?)?`));
   if (mp && Number(mp[1]) >= 2 && Number(mp[1]) <= 60) {
     parcelas = Number(mp[1]);
     if (mp[2]) { value = paraNumero(mp[2]); valorEhTotal = false; }
   }
 
   // Conta a pagar ou gasto já feito? Decide o sentido das datas e o "pago".
-  const verboPago = /\b(?:gastei|gastamos|paguei|pagamos|comprei|compramos|ja (?:esta )?pag[oa])\b/.test(inteiro);
-  const ehConta   = !verboPago && (!!repetir ||
-    /\b(?:venc\w*|a pagar|pagar|boleto|fatura|conta de|aluguel|condominio|mensalidade|ate (?:o )?dia)\b/.test(inteiro));
+  const verboPago = ctx.entrada
+    ? /\b(?:recebi|recebemos|ganhei|ganhamos|entrou|entraram|caiu)\b/.test(inteiro)
+    : /\b(?:gastei|gastamos|paguei|pagamos|comprei|compramos|ja (?:esta )?pag[oa])\b/.test(inteiro);
+  const ehConta   = !verboPago && (!!repetir || (ctx.entrada
+    ? /\b(?:vou|vamos|a receber|vai (?:cair|entrar))\b/
+    : /\b(?:venc\w*|a pagar|pagar|boleto|fatura|conta de|aluguel|condominio|mensalidade|ate (?:o )?dia)\b/).test(inteiro));
 
   const data = acharData(n, ctx.hoje, ehConta ? true : verboPago ? false : null);
   if (data) apagar(data.ini, data.fim);
@@ -337,7 +351,7 @@ function interpretarTrecho(original: string, ctx: Contexto): Rascunho {
   if (mc) apagar(mc.index, mc.index + mc[0].length);
 
   // O que sobrou é a descrição.
-  for (const m of n.matchAll(VERBOS)) apagar(m.index!, m.index! + m[0].length);
+  for (const m of n.matchAll(ctx.entrada ? VERBOS_ENTRADA : VERBOS)) apagar(m.index!, m.index! + m[0].length);
   const PONTA = /^(?:e|de|do|da|dos|das|no|na|nos|nas|em|um|uma|uns|umas|o|a|os|as|com|por|para|pra|pro|que|reais|despesa|gasto|valor)$/;
   const pal = o.replace(/[.,;:!?]+(?=\s|$)/g, " ").split(/\s+/).filter(Boolean);
   while (pal.length && PONTA.test(normal(pal[0]))) pal.shift();
@@ -464,7 +478,7 @@ export function interpretarRecibo(texto: string, ctx: Contexto): Rascunho {
 
   // ── Situação ──
   const jaPago = /comprovante|pagamento (?:realizado|efetuado|aprovado|concluido)|pix (?:enviado|realizado)|transferencia (?:realizada|enviada)|voce (?:pagou|enviou|transferiu)|compra (?:aprovada|realizada|no)|cupom fiscal|nfc-?e|\bpago\b|valor pago|debito aprovad/.test(tudo);
-  const aPagar = !jaPago && (!!boleto || /vencimento|vence|boleto|fatura|pagar ate|beneficiario|total a pagar/.test(tudo));
+  const aPagar = !ctx.entrada && !jaPago && (!!boleto || /vencimento|vence|boleto|fatura|pagar ate|beneficiario|total a pagar/.test(tudo));
 
   // ── Datas ──
   let due = boleto?.due_date, data: string | undefined;
@@ -493,7 +507,16 @@ export function interpretarRecibo(texto: string, ctx: Contexto): Rascunho {
     const k = linhas.findIndex((_l, i) => ns[i].includes(aviso[1]));
     if (k >= 0) { const p = ns[k].indexOf(aviso[1]); description = limparNome(linhas[k].slice(p, p + aviso[1].length)); }
   }
-  const DESTINO = /^(?:para|destino|destinatario|recebedor|favorecido|beneficiario|quem recebeu|nome do (?:recebedor|favorecido|beneficiario)|estabelecimento|loja|nome fantasia|razao social|empresa)\b(?: final)?[\s:]*/;
+  const recebido = ctx.entrada &&
+    /\b(?:recebeu|recebid[oa])\b[^\n]*?\bde (?!r ?\$)([^\n]+?)(?: (?:em|no dia|as|via)\b|[.;]|$)/m.exec(tudo);
+  if (recebido) {
+    const k = linhas.findIndex((_l, i) => ns[i].includes(recebido[1]));
+    if (k >= 0) { const p = ns[k].lastIndexOf(recebido[1]); description = limparNome(linhas[k].slice(p, p + recebido[1].length)); }
+  }
+  // Na despesa interessa para quem foi; na entrada, de quem veio.
+  const DESTINO = ctx.entrada
+    ? /^(?:de|pagador|quem pagou|quem enviou|remetente|origem|enviado por|recebido de|nome do pagador|empresa|empregador)\b[\s:]*/
+    : /^(?:para|destino|destinatario|recebedor|favorecido|beneficiario|quem recebeu|nome do (?:recebedor|favorecido|beneficiario)|estabelecimento|loja|nome fantasia|razao social|empresa)\b(?: final)?[\s:]*/;
   for (let i = 0; i < ns.length && !description; i++) {
     const m = DESTINO.exec(ns[i]);
     if (!m) continue;

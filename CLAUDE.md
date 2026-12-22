@@ -370,6 +370,15 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
   screenshot (Tesseract, on device, files served from `/ocr`, copied by
   `scripts/copiar-ocr.mjs`, git-ignored). Text → draft in `lib/interpretar.ts` (pure,
   tested). Images are never uploaded or stored. Nothing is saved without one tap.
+- **One inclusion bar everywhere** (`BotoesRapidos`: Falar · Foto · Digitar): Home, Visão
+  Geral, Despesas, Entradas, Notas. No floating "+" buttons. The photo input has no
+  `capture`, so the phone offers library, camera and files in one button. Simple lists in
+  Settings use `BotaoIncluir` + `CadastroModal`, same look.
+- **Income counts only from its own date** (`src/lib/entradas.ts`): before that it is "a
+  receber". Saldo atual = received to date − expenses already paid; the forecast (all
+  income − all expenses) is always labelled "previsto". Never add future income to a balance.
+- **Notification text** (`lib/avisos.ts`): max 4 lines of ~36 characters, one bill per line,
+  🔴 overdue / 🟡 due soon, so it reads on a locked iPhone.
 - **Share target** (Android): `POST /compartilhar` is answered by `public/sw-extra.js`,
   which is imported into the generated service worker and also handles push.
 - **Dashboard** layout and period: `lib/painel.ts`, saved per device (`painel_v1`).

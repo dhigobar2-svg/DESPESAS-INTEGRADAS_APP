@@ -194,6 +194,12 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
                   </div>
                 </div>
 
+                {!!form.date && form.date > format(new Date(), "yyyy-MM-dd") && (
+                  <p className="text-[12px] font-bold text-violet-700 bg-violet-50 rounded-xl px-3 py-2">
+                    A receber: só entra no saldo em {form.date.split("-").reverse().join("/")}.
+                  </p>
+                )}
+
                 <div>
                   <label className="label">Tipo</label>
                   <select

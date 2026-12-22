@@ -3,19 +3,19 @@ import { format, parseISO, startOfMonth, endOfMonth, isWithinInterval, subMonths
 import { ptBR } from "date-fns/locale";
 import { motion } from "motion/react";
 import {
-  ChevronLeft, ChevronRight, Plus, Trash2, Edit2,
+  ChevronLeft, ChevronRight, Clock, Trash2, Edit2,
   TrendingUp, StickyNote, RefreshCw, UserCheck, Search,
 } from "lucide-react";
 import { useData } from "../context/DataContext";
-import { cn, isRecurringIncomeCovered, buildSkipSet, ocorrenciasNoMes, chaveOcorrencia } from "../lib/utils";
+import { cn, buildSkipSet } from "../lib/utils";
 import { Income } from "../types";
 import ConfirmModal from "./ConfirmModal";
 import MultiSelect from "./MultiSelect";
 import IncomeModal from "./IncomeModal";
+import LancamentoRapido, { BotoesRapidos, type EntradaRapida } from "./LancamentoRapido";
+import { entradasPrevistas, jaRecebida, resumoEntradas, type Entrada } from "../lib/entradas";
 
-// Uma ocorrência ainda não criada de uma entrada que se repete. Existe só para
-// exibição: o lançamento real nasce sozinho quando o mês chega.
-type IncomeRow = Income & { isVirtual?: boolean };
+type IncomeRow = Entrada;
 
 export default function Incomes() {
   const {
@@ -27,6 +27,8 @@ export default function Incomes() {
   const [showModal,      setShowModal]      = useState(false);
   const [editingIncome,  setEditingIncome]  = useState<Income | null>(null);
   const [confirmId,      setConfirmId]      = useState<string | null>(null);
+  const [rapido,         setRapido]         = useState<EntradaRapida | null>(null);
+  const hoje = format(new Date(), "yyyy-MM-dd");
   const [virtualConfirmId, setVirtualConfirmId] = useState<string | null>(null);
   // Filtros da tela — a busca e os multi-seleção seguem o padrão de Minhas Despesas.
   const [busca,      setBusca]      = useState("");
@@ -57,35 +59,10 @@ export default function Incomes() {
   // levava a lançar tudo de novo na mão (o lançamento manual então "cobria" o
   // mês e a automática nunca aparecia).
   const virtualIncomes = useMemo<IncomeRow[]>(() => {
-    const monthKey   = format(selectedMonth, "yyyy-MM");
-    const currentKey = format(new Date(), "yyyy-MM");
-    if (monthKey <= currentKey) return []; // passado/mês atual já são reais
-
-    const year   = selectedMonth.getFullYear();
-    const month1 = selectedMonth.getMonth() + 1;
-    // Ocorrência apagada pelo usuário não volta como prevista.
-    const skips = buildSkipSet(recurringSkips);
-
-    // Semanal pode prever várias entradas no mesmo mês.
-    return recurringIncomes
-      .filter(tpl => tpl.active)
-      .flatMap(tpl =>
-        ocorrenciasNoMes(tpl, year, month1)
-          .filter(date => !skips.has(`${tpl.id}_${chaveOcorrencia(tpl, date)}`))
-          .filter(date => !isRecurringIncomeCovered(incomes, tpl, date))
-          .map(date => ({
-            id:                  `virtual-inc-${tpl.id}-${date}`,
-            description:         tpl.description,
-            value:               tpl.value,
-            date,
-            type:                tpl.type,
-            responsible_id:      tpl.responsible_id,
-            recurring:           0,
-            recurring_income_id: tpl.id,
-            isVirtual:           true,
-          } as IncomeRow)),
-      );
-  }, [selectedMonth, recurringIncomes, incomes, recurringSkips]);
+    const mes = format(selectedMonth, "yyyy-MM");
+    return entradasPrevistas(incomes, recurringIncomes, buildSkipSet(recurringSkips), hoje,
+      format(endOfMonth(selectedMonth), "yyyy-MM-dd")).filter(i => i.date.startsWith(mes));
+  }, [selectedMonth, recurringIncomes, incomes, recurringSkips, hoje]);
 
   // Lista exibida = lançamentos reais do mês + previstos das recorrências,
   // já passados pelos filtros da tela.
@@ -108,20 +85,21 @@ export default function Incomes() {
   const temFiltro = !!(busca || filtroTipo.length || filtroResp.length);
   const limparFiltros = () => { setBusca(""); setFiltroTipo([]); setFiltroResp([]); };
 
-  // Expenses total of selected month (for balance)
-  const monthExpenses = useMemo(() => {
-    const start = startOfMonth(selectedMonth);
-    const end   = endOfMonth(selectedMonth);
-    return expenses
-      .filter(e => {
-        try { return isWithinInterval(parseISO(e.due_date), { start, end }); }
-        catch { return false; }
-      })
-      .reduce((s, e) => s + e.value, 0);
+  // Despesas do mês: total e o que já saiu de fato.
+  const [monthExpenses, monthPaid] = useMemo(() => {
+    const mes = format(selectedMonth, "yyyy-MM");
+    const l = expenses.filter(e => e.due_date?.startsWith(mes));
+    return [l.reduce((s, e) => s + e.value, 0), l.filter(e => e.paid).reduce((s, e) => s + e.value, 0)];
   }, [expenses, selectedMonth]);
 
-  const totalIncome = displayedIncomes.reduce((s, i) => s + i.value, 0);
-  const balance     = totalIncome - monthExpenses;
+  // Dinheiro com data futura não é saldo: entra só na previsão do mês.
+  const { recebido, aReceber, total: totalIncome } = resumoEntradas(displayedIncomes, hoje);
+  const saldoAtual = recebido - monthPaid;
+  const previsto   = totalIncome - monthExpenses;
+  // Num mês que ainda não começou não há saldo, só previsão.
+  const mesFuturo  = format(selectedMonth, "yyyy-MM") > hoje.slice(0, 7);
+  const destaque   = mesFuturo ? previsto : saldoAtual;
+  const sinal = (v: number) => `${v < 0 ? "−" : ""}R$ ${moeda(Math.abs(v))}`;
 
   // Comparativo com o mês anterior: um número solto não diz se o mês foi bom.
   const totalMesAnterior = useMemo(() => {
@@ -139,25 +117,10 @@ export default function Incomes() {
 
   const openAdd  = () => { setEditingIncome(null); setShowModal(true); };
 
-  // Editar uma ocorrência prevista não precisa esperar a virada do mês: ela é
-  // aberta com o id determinístico que o app usaria ao gerá-la, então salvar
-  // cria a linha real daquele mês (nunca duplicada) e, com "repetir todo mês"
-  // ligado, atualiza o template — o novo valor vale para os meses seguintes.
-  const openEdit = (inc: IncomeRow) => {
-    if (inc.isVirtual) {
-      const { isVirtual: _ignored, ...base } = inc;
-      setEditingIncome({
-        ...base,
-        id: (() => {
-          const tpl = recurringIncomes.find(r => r.id === inc.recurring_income_id);
-          return `recinc_${inc.recurring_income_id}_${tpl ? chaveOcorrencia(tpl, inc.date) : inc.date.slice(0, 7)}`;
-        })(),
-      });
-    } else {
-      setEditingIncome(inc);
-    }
-    setShowModal(true);
-  };
+  // A ocorrência prevista já traz o id que o app usaria ao gerá-la: salvar cria
+  // a linha real daquele mês (nunca duplicada) e, com "repetir" ligado, atualiza
+  // o modelo — o novo valor vale para os meses seguintes.
+  const openEdit = ({ isVirtual: _v, ...inc }: IncomeRow) => { setEditingIncome(inc); setShowModal(true); };
   const closeModal = () => { setShowModal(false); setEditingIncome(null); };
 
   const confirmLabel = incomes.find(i => i.id === confirmId)?.description ?? "";
@@ -177,6 +140,8 @@ export default function Incomes() {
       initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}
       className="space-y-5 pb-20"
     >
+      <BotoesRapidos onRapido={setRapido} onManual={openAdd} />
+
       {/* Month nav — o título da tela vive no cabeçalho verde do App. */}
       <div className="flex items-center justify-center gap-2">
         <div className="flex items-center gap-1 shrink-0">
@@ -196,29 +161,28 @@ export default function Incomes() {
 
       {/* Balanço do mês */}
       <div className="card p-5">
-        <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-3">Balanço do mês</p>
-        <div className="flex items-center gap-2 mb-2">
-          <span className="text-xs text-emerald-600 font-bold w-16 shrink-0">Entradas</span>
-          <div className="flex-1 min-w-0 bg-slate-100 rounded-full h-2.5">
-            <div className="h-2.5 bg-emerald-500 rounded-full transition-all"
-              style={{ width: `${totalIncome > 0 ? Math.min((totalIncome / Math.max(totalIncome, monthExpenses)) * 100, 100) : 0}%` }} />
-          </div>
-          <span className="text-lg font-black tracking-tight text-emerald-600 text-right shrink-0 whitespace-nowrap">R$ {moeda(totalIncome)}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-red-500 font-bold w-16 shrink-0">Despesas</span>
-          <div className="flex-1 min-w-0 bg-slate-100 rounded-full h-2.5">
-            <div className="h-2.5 bg-red-400 rounded-full transition-all"
-              style={{ width: `${monthExpenses > 0 ? Math.min((monthExpenses / Math.max(totalIncome, monthExpenses)) * 100, 100) : 0}%` }} />
-          </div>
-          <span className="text-lg font-black tracking-tight text-red-500 text-right shrink-0 whitespace-nowrap">R$ {moeda(monthExpenses)}</span>
-        </div>
-        <div className="mt-3 pt-3 border-t border-slate-100 flex justify-between items-center">
-          <span className="text-xs font-bold text-slate-600">Saldo líquido</span>
-          <span className={cn("text-xl font-black tracking-tight", balance >= 0 ? "text-emerald-600" : "text-red-600")}>
-            {balance >= 0 ? "+" : ""}R$ {moeda(balance)}
-          </span>
-        </div>
+        <p className="text-xs font-bold text-slate-500">{mesFuturo ? "Previsto para o mês" : "Saldo atual"}</p>
+        <p className={cn("text-2xl font-black tracking-tight", destaque >= 0 ? "text-emerald-600" : "text-red-600")}>{sinal(destaque)}</p>
+        <p className="text-[11px] text-slate-500">
+          {mesFuturo ? "o que vai entrar − despesas do mês" : "recebido até hoje − despesas já pagas"}
+        </p>
+        <dl className="mt-3 pt-3 border-t border-slate-100 space-y-1.5 text-sm">
+          {[
+            { r: "Recebido",           v: recebido,      c: "text-emerald-600" },
+            { r: "A receber",          v: aReceber,      c: "text-violet-600" },
+            { r: "Despesas pagas",     v: monthPaid,     c: "text-slate-700" },
+            { r: "Despesas em aberto", v: monthExpenses - monthPaid, c: "text-amber-600" },
+          ].map(x => (
+            <div key={x.r} className="flex justify-between gap-3">
+              <dt className="text-slate-600 font-medium">{x.r}</dt>
+              <dd className={cn("font-black whitespace-nowrap", x.c)}>R$ {moeda(x.v)}</dd>
+            </div>
+          ))}
+          {!mesFuturo && <div className="flex justify-between gap-3 pt-2 border-t border-slate-100">
+            <dt className="font-bold text-slate-700">Previsto no fim do mês</dt>
+            <dd className={cn("font-black whitespace-nowrap", previsto >= 0 ? "text-emerald-600" : "text-red-600")}>{sinal(previsto)}</dd>
+          </div>}
+        </dl>
         {variacao !== null && Math.abs(variacao) >= 1 && (
           <p className={cn("text-[12px] font-bold mt-2 flex items-center gap-1",
             variacao > 0 ? "text-emerald-600" : "text-amber-600")}>
@@ -274,7 +238,7 @@ export default function Incomes() {
               : `Nenhuma entrada em ${format(selectedMonth, "MMMM yyyy", { locale: ptBR })}`}
           </p>
           <p className="text-slate-400 text-xs mt-1">
-            {temFiltro ? "Ajuste ou limpe os filtros para ver os lançamentos." : "Toque no botão + para adicionar uma receita."}
+            {temFiltro ? "Ajuste ou limpe os filtros para ver os lançamentos." : "Use Falar, Foto ou Digitar para incluir uma entrada."}
           </p>
         </div>
       ) : (
@@ -283,7 +247,10 @@ export default function Incomes() {
             <span className="text-xs font-black uppercase tracking-widest text-slate-700">
               {format(selectedMonth, "MMMM yyyy", { locale: ptBR })}
             </span>
-            <span className="text-sm font-black text-emerald-600">R$ {moeda(totalIncome)}</span>
+            <span className="text-right">
+              <span className="block text-sm font-black text-emerald-600">R$ {moeda(recebido)}</span>
+              {aReceber > 0 && <span className="block text-[11px] font-bold text-violet-600">+ R$ {moeda(aReceber)} a receber</span>}
+            </span>
           </div>
 
           <div className="divide-y divide-slate-50">
@@ -292,15 +259,16 @@ export default function Incomes() {
               const [yearStr, monthStr, dayStr] = inc.date.split("-");
               const dateObj = new Date(parseInt(yearStr), parseInt(monthStr) - 1, parseInt(dayStr));
               const it = incomeTypes.find(t => t.id === inc.type);
+              const futura = !jaRecebida(inc, hoje);
               return (
                 <div key={inc.id} className={cn(
                   "flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition-colors",
-                  inc.isVirtual && "bg-violet-50/40",
+                  futura && "bg-violet-50/40",
                 )}>
                   {/* Date badge */}
                   <div className={cn(
                     "w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white shrink-0",
-                    inc.isVirtual ? "bg-violet-400" : "bg-emerald-500",
+                    futura ? "bg-violet-400" : "bg-emerald-500",
                   )}>
                     <span className="text-base font-black leading-none">{dateObj.getDate()}</span>
                     <span className="text-[11px] opacity-80 font-bold">{format(dateObj, "MMM", { locale: ptBR })}</span>
@@ -318,13 +286,13 @@ export default function Incomes() {
                       >
                         {it?.name ?? inc.type}
                       </span>
-                      {inc.isVirtual && (
-                        <span title="Ainda não lançado — será criado sozinho quando o mês chegar"
-                          className="shrink-0 flex items-center gap-0.5 text-[9px] font-bold text-violet-600 bg-violet-100 px-2 py-0.5 rounded-full uppercase tracking-widest">
-                          Previsto
+                      {futura && (
+                        <span title="Só entra no saldo nesta data"
+                          className="shrink-0 flex items-center gap-1 text-[10px] font-bold text-violet-700 bg-violet-100 px-2 py-0.5 rounded-full">
+                          <Clock size={10} /> A receber
                         </span>
                       )}
-                      {!inc.isVirtual && inc.recurring_income_id && activeRecurringIncomeIds.has(inc.recurring_income_id) && (
+                      {inc.recurring_income_id && activeRecurringIncomeIds.has(inc.recurring_income_id) && (
                         <span title="Repete todo mês"
                           className="shrink-0 flex items-center gap-0.5 text-[9px] font-bold text-teal-600 bg-teal-100 px-2 py-0.5 rounded-full uppercase tracking-widest">
                           <RefreshCw size={9} /> Mês
@@ -346,7 +314,7 @@ export default function Incomes() {
 
                   {/* Value + actions */}
                   <div className="flex flex-col items-end gap-1.5 shrink-0">
-                    <p className={cn("text-sm font-black", inc.isVirtual ? "text-violet-500" : "text-emerald-600")}>
+                    <p className={cn("text-sm font-black", futura ? "text-violet-600" : "text-emerald-600")}>
                       R$ {moeda(inc.value)}
                     </p>
                     <div className="flex items-center gap-1">
@@ -371,26 +339,13 @@ export default function Incomes() {
         </div>
       )}
 
-      {/* Explica a linha roxa: não há nada a fazer, o lançamento nasce sozinho. */}
-      {virtualIncomes.length > 0 && (
-        <p className="text-[12px] text-violet-500 font-medium px-1 flex items-start gap-1.5">
-          <RefreshCw size={12} className="mt-0.5 shrink-0" />
-          <span>
-            As entradas marcadas como <strong>previsto</strong> se repetem todo mês e são
-            lançadas automaticamente quando o mês chega — não precisa lançar de novo.
-            Dá para editar o valor ou parar a repetição por aqui mesmo, sem esperar a virada do mês.
-          </span>
+      {aReceber > 0 && (
+        <p className="text-[12px] text-violet-700 font-medium px-1">
+          As entradas <strong>a receber</strong> passam para o saldo sozinhas na data marcada.
         </p>
       )}
 
-      {/* FAB */}
-      <button
-        onClick={openAdd}
-        className="fixed bottom-6 right-6 bg-emerald-600 text-white p-4 rounded-full shadow-xl shadow-emerald-500/30 hover:bg-emerald-700 active:scale-95 transition-all z-40"
-      >
-        <Plus size={24} />
-      </button>
-
+      {rapido && <LancamentoRapido entrada={rapido} destino="entrada" onClose={() => setRapido(null)} />}
       <IncomeModal open={showModal} editing={editingIncome} onClose={closeModal} />
 
       <ConfirmModal

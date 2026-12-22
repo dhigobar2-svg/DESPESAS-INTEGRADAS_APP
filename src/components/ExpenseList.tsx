@@ -7,6 +7,7 @@ import {
 import { motion } from "motion/react";
 import { useData } from "../context/DataContext";
 import { formatCurrency, cn, rotuloMes } from "../lib/utils";
+import { jaRecebida, resumoEntradas } from "../lib/entradas";
 import { ordenarPorUrgencia, recolherParcelas } from "../lib/vencimentos";
 import ExpenseModal from "./ExpenseModal";
 import ConfirmModal from "./ConfirmModal";
@@ -143,6 +144,7 @@ export default function ExpenseList({
       import("jspdf-autotable"),
     ]);
     const doc = new jsPDF();
+    const ent = resumoEntradas(filteredIncomes, hoje);
 
     // Title
     doc.setFontSize(14);
@@ -164,9 +166,10 @@ export default function ExpenseList({
       head: [["Resumo", ""]],
       body: [
         ["Total Despesas", `R$ ${formatCurrency(filteredTotal)}`],
-        ["Total Entradas", `R$ ${formatCurrency(filteredIncomeTotal)}`],
-        [`Saldo ${filteredBalance >= 0 ? "(positivo)" : "(negativo)"}`,
-          `${filteredBalance >= 0 ? "+" : ""}R$ ${formatCurrency(filteredBalance)}`],
+        ["Entradas recebidas", `R$ ${formatCurrency(ent.recebido)}`],
+        ["Entradas a receber", `R$ ${formatCurrency(ent.aReceber)}`],
+        ["Saldo atual (recebido − pago)", `R$ ${formatCurrency(ent.recebido - soma(filtered.filter(e => e.paid)))}`],
+        ["Saldo previsto", `R$ ${formatCurrency(filteredBalance)}`],
       ],
       startY: 27,
       theme: "plain",
@@ -206,17 +209,18 @@ export default function ExpenseList({
       doc.text("Entradas / Receitas", 14, incStartY);
       doc.setFont("helvetica", "normal");
       autoTable(doc, {
-        head: [["Data", "Descrição", "Tipo", "Valor", "Responsável", "Observações"]],
+        head: [["Data", "Descrição", "Tipo", "Valor", "Responsável", "Situação", "Observações"]],
         body: filteredIncomes.map(i => [
           i.date ? format(parseISO(i.date), "dd/MM/yyyy") : "—",
           i.description || "—",
           incomeTypes.find(t => t.id === i.type)?.name ?? i.type ?? "—",
           `R$ ${formatCurrency(i.value)}`,
           responsibles.find(r => r.id === i.responsible_id)?.name ?? "—",
+          jaRecebida(i, hoje) ? "Recebida" : "A receber",
           i.notes || "—",
         ]),
         startY: incStartY + 3,
-        foot: [["", "", "TOTAL", `R$ ${formatCurrency(filteredIncomeTotal)}`, "", ""]],
+        foot: [["", "", "TOTAL", `R$ ${formatCurrency(filteredIncomeTotal)}`, "", "", ""]],
       });
     }
 
