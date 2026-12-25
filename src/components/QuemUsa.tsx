@@ -56,7 +56,7 @@ export default function QuemUsa({ onPronto }: { onPronto: () => void }) {
                   className={cn(
                     "px-3 py-2 rounded-xl text-sm font-bold border transition-all active:scale-95",
                     nome === r.name
-                      ? "bg-emerald-600 text-white border-emerald-600"
+                      ? "bg-emerald-700 text-white border-emerald-700"
                       : "bg-white text-slate-600 border-slate-200 hover:border-emerald-300",
                   )}
                 >

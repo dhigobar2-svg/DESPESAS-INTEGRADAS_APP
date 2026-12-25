@@ -7,7 +7,7 @@ import {
   TrendingUp, StickyNote, RefreshCw, UserCheck, Search,
 } from "lucide-react";
 import { useData } from "../context/DataContext";
-import { cn, buildSkipSet } from "../lib/utils";
+import { cn, buildSkipSet, corDeTexto } from "../lib/utils";
 import { Income } from "../types";
 import { NA_LIXEIRA } from "../lib/lixeira";
 import ConfirmModal from "./ConfirmModal";
@@ -172,16 +172,16 @@ export default function Incomes() {
           <p className="text-xs font-bold text-slate-600">{mesFuturo ? "Previsto para o mês" : "Saldo atual"}</p>
           <BotaoExplicar explica={explica} valor={reais(destaque)} className="-mt-3 -mr-3" />
         </div>
-        <p className={cn("text-2xl font-black tracking-tight", destaque >= 0 ? "text-emerald-600" : "text-red-600")}>{reais(destaque)}</p>
+        <p className={cn("text-2xl font-black tracking-tight", destaque >= 0 ? "text-emerald-700" : "text-red-700")}>{reais(destaque)}</p>
         <p className="text-[11px] text-slate-500">
           {mesFuturo ? "o que vai entrar menos as despesas do mês" : "recebido até hoje menos despesas já pagas"}
         </p>
         <dl className="mt-3 pt-3 border-t border-slate-100 space-y-1.5 text-sm">
           {[
-            { r: "Recebido",           v: b.recebido, c: "text-emerald-600" },
+            { r: "Recebido",           v: b.recebido, c: "text-emerald-700" },
             { r: "A receber",          v: b.aReceber, c: "text-violet-600" },
             { r: "Despesas pagas",     v: b.pago,     c: "text-slate-700" },
-            { r: "Despesas em aberto", v: b.aberto,   c: "text-amber-600" },
+            { r: "Despesas em aberto", v: b.aberto,   c: "text-amber-700" },
           ].map(x => (
             <div key={x.r} className="flex justify-between gap-3">
               <dt className="text-slate-600 font-medium">{x.r}</dt>
@@ -190,12 +190,12 @@ export default function Incomes() {
           ))}
           {!mesFuturo && <div className="flex justify-between gap-3 pt-2 border-t border-slate-100">
             <dt className="font-bold text-slate-700">Previsto no fim do mês</dt>
-            <dd className={cn("font-black whitespace-nowrap", b.previsto >= 0 ? "text-emerald-600" : "text-red-600")}>{reais(b.previsto)}</dd>
+            <dd className={cn("font-black whitespace-nowrap", b.previsto >= 0 ? "text-emerald-700" : "text-red-700")}>{reais(b.previsto)}</dd>
           </div>}
         </dl>
         {variacao !== null && Math.abs(variacao) >= 1 && (
           <p className={cn("text-[12px] font-bold mt-2 flex items-center gap-1",
-            variacao > 0 ? "text-emerald-600" : "text-amber-600")}>
+            variacao > 0 ? "text-emerald-700" : "text-amber-700")}>
             {variacao > 0 ? "▲" : "▼"} {Math.abs(variacao).toFixed(0)}% em entradas em relação ao mês anterior
             <span className="text-slate-600 font-medium">
               ({reais(totalMesAnterior)})
@@ -258,7 +258,7 @@ export default function Incomes() {
               {format(selectedMonth, "MMMM yyyy", { locale: ptBR })}
             </span>
             <span className="text-right">
-              <span className="block text-sm font-black text-emerald-600">{reais(recebido)}</span>
+              <span className="block text-sm font-black text-emerald-700">{reais(recebido)}</span>
               {aReceber > 0 && <span className="block text-[11px] font-bold text-violet-600">+ {reais(aReceber)} a receber</span>}
             </span>
           </div>
@@ -279,7 +279,7 @@ export default function Incomes() {
                   {/* Date badge */}
                   <div className={cn(
                     "w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white shrink-0",
-                    futura ? "bg-violet-400" : "bg-emerald-500",
+                    futura ? "bg-violet-600" : "bg-emerald-700",
                   )}>
                     <span className="text-base font-black leading-none">{dateObj.getDate()}</span>
                     <span className="text-[11px] font-bold">{format(dateObj, "MMM", { locale: ptBR })}</span>
@@ -294,7 +294,7 @@ export default function Incomes() {
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <span
                         className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full uppercase tracking-widest"
-                        style={it ? { backgroundColor: it.color + "22", color: it.color } : { backgroundColor: "#64748b22", color: "#64748b" }}
+                        style={{ backgroundColor: (it?.color ?? "#64748b") + "22", color: corDeTexto(it?.color ?? "#64748b") }}
                       >
                         {it?.name ?? inc.type}
                       </span>
@@ -306,7 +306,7 @@ export default function Incomes() {
                       )}
                       {inc.recurring_income_id && activeRecurringIncomeIds.has(inc.recurring_income_id) && (
                         <span title="Repete todo mês"
-                          className="shrink-0 flex items-center gap-0.5 text-[9px] font-bold text-teal-600 bg-teal-100 px-2 py-0.5 rounded-full uppercase tracking-widest">
+                          className="shrink-0 flex items-center gap-0.5 text-[9px] font-bold text-teal-700 bg-teal-100 px-2 py-0.5 rounded-full uppercase tracking-widest">
                           <RefreshCw size={9} /> Mês
                         </span>
                       )}
@@ -324,7 +324,7 @@ export default function Incomes() {
                     )}
                   </div>
 
-                    <p className={cn("ml-auto text-sm font-black shrink-0", futura ? "text-violet-600" : "text-emerald-600")}>
+                    <p className={cn("ml-auto text-sm font-black shrink-0", futura ? "text-violet-600" : "text-emerald-700")}>
                       {reais(inc.value)}
                     </p>
                   </div>

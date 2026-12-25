@@ -101,7 +101,7 @@ export default function Dashboard({ onRapido }: { onRapido: (e: EntradaRapida) =
     const neutro = Math.abs(v) < 0.5, bom = bomSeCai ? v < 0 : v > 0;
     const Icone = neutro ? Minus : v > 0 ? ArrowUpRight : ArrowDownRight;
     return (
-      <span className={cn("flex items-center gap-1 font-bold", neutro ? "text-slate-500" : bom ? "text-emerald-700" : "text-red-600")}>
+      <span className={cn("flex items-center gap-1 font-bold", neutro ? "text-slate-500" : bom ? "text-emerald-700" : "text-red-700")}>
         <Icone size={12} className="shrink-0" />{v > 300 ? "bem acima do anterior" : `${v > 0 ? "+" : ""}${v.toFixed(0)}% sobre o anterior`}
       </span>
     );
@@ -110,13 +110,13 @@ export default function Dashboard({ onRapido }: { onRapido: (e: EntradaRapida) =
   const cartao: Record<CartaoId, { v: string; cor?: string; sub?: React.ReactNode }> = {
     entradas:     { v: R(d.recebido), cor: "text-teal-700", sub: d.aReceber > 0 ? `recebido; + ${R(d.aReceber)} a receber` : delta(pct(d.entradas, d.entradasAntes)) },
     saidas:       { v: R(d.saidas), sub: delta(pct(d.saidas, d.saidasAntes), true) },
-    saldo:        { v: R(d.saldoAtual), cor: d.saldoAtual >= 0 ? "text-emerald-700" : "text-red-600",
+    saldo:        { v: R(d.saldoAtual), cor: d.saldoAtual >= 0 ? "text-emerald-700" : "text-red-700",
                     sub: `recebido menos pago; previsto ${R(d.saldo)}` },
     areceber:     { v: R(d.aReceber), cor: "text-violet-700", sub: d.aReceber > 0 ? "entra no saldo na data marcada" : "nada programado no período" },
-    comprometida: { v: comp === null ? "Sem base" : `${comp.toFixed(0)}%`, cor: comp === null ? "text-slate-600" : comp > 90 ? "text-red-600" : comp > 70 ? "text-amber-600" : "text-emerald-700",
+    comprometida: { v: comp === null ? "Sem base" : `${comp.toFixed(0)}%`, cor: comp === null ? "text-slate-600" : comp > 90 ? "text-red-700" : comp > 70 ? "text-amber-700" : "text-emerald-700",
                     sub: comp === null ? "sem entradas no período" : comp > 90 ? "acima do seguro" : comp > 70 ? "perto do limite" : "nível saudável" },
-    vencidas:     { v: R(soma(d.vencidas)), cor: d.vencidas.length ? "text-red-600" : "text-emerald-700", sub: d.vencidas.length ? `${d.vencidas.length} em atraso, hoje` : "nenhuma em atraso" },
-    proximos7:    { v: R(soma(d.prox)), cor: d.prox.length ? "text-amber-600" : undefined, sub: `${d.prox.length} conta(s) até ${br(somarDias(hoje, 7))}` },
+    vencidas:     { v: R(soma(d.vencidas)), cor: d.vencidas.length ? "text-red-700" : "text-emerald-700", sub: d.vencidas.length ? `${d.vencidas.length} em atraso, hoje` : "nenhuma em atraso" },
+    proximos7:    { v: R(soma(d.prox)), cor: d.prox.length ? "text-amber-700" : undefined, sub: `${d.prox.length} conta(s) até ${br(somarDias(hoje, 7))}` },
     abertas:      { v: R(d.aberto), sub: `${d.doPeriodo.filter(e => !e.paid).length} conta(s) não pagas` },
     pago:         { v: R(d.pago), cor: "text-emerald-700", sub: d.saidas > 0 ? `${(d.pago / d.saidas * 100).toFixed(0)}% das saídas` : undefined },
     mediaDia:     { v: R(d.media), sub: d.diasMedia ? `em ${d.diasMedia} dia(s) corridos` : "período ainda não começou" },
@@ -149,8 +149,8 @@ export default function Dashboard({ onRapido }: { onRapido: (e: EntradaRapida) =
         <ul className="space-y-2.5">
           {avisos.map((a, i) => (
             <li key={i} className="flex items-start gap-2.5 text-[13px] font-medium text-slate-700 leading-snug">
-              {a.tom === "bom" ? <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
-                : <AlertCircle size={16} className={cn("shrink-0 mt-0.5", a.tom === "ruim" ? "text-red-600" : "text-amber-500")} />}
+              {a.tom === "bom" ? <CheckCircle2 size={16} className="text-emerald-700 shrink-0 mt-0.5" />
+                : <AlertCircle size={16} className={cn("shrink-0 mt-0.5", a.tom === "ruim" ? "text-red-700" : "text-amber-500")} />}
               {a.texto}
             </li>
           ))}
@@ -160,8 +160,8 @@ export default function Dashboard({ onRapido }: { onRapido: (e: EntradaRapida) =
     fluxo: () => {
       const partes = [
         { r: "Pago",     v: d.pago,                 c: "bg-emerald-500", t: "text-emerald-700" },
-        { r: "Vencido",  v: d.vencidasP,            c: "bg-red-500",     t: "text-red-600" },
-        { r: "A vencer", v: d.aVencer, c: "bg-amber-400",   t: "text-amber-600" },
+        { r: "Vencido",  v: d.vencidasP,            c: "bg-red-500",     t: "text-red-700" },
+        { r: "A vencer", v: d.aVencer, c: "bg-amber-400",   t: "text-amber-700" },
       ];
       return (
         <Secao titulo={SECOES.fluxo} explica={ex("fluxo")} nota={d.entradas > 0
@@ -215,7 +215,7 @@ export default function Dashboard({ onRapido }: { onRapido: (e: EntradaRapida) =
                   <span className="block font-bold text-slate-800 break-words">{v.name}</span>
                   <span className="block text-xs text-slate-500">{R(v.antes)} → {R(v.value)}</span>
                 </span>
-                <span className={cn("font-black flex items-center gap-1 whitespace-nowrap", v.dif > 0 ? "text-red-600" : "text-emerald-700")}>
+                <span className={cn("font-black flex items-center gap-1 whitespace-nowrap", v.dif > 0 ? "text-red-700" : "text-emerald-700")}>
                   {v.dif > 0 ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />} {R(Math.abs(v.dif))}
                 </span>
               </li>
@@ -238,7 +238,7 @@ export default function Dashboard({ onRapido }: { onRapido: (e: EntradaRapida) =
                       <span className="break-words min-w-0">{b.nome}</span>
                       {cheio && <span className="text-[10px] font-black text-red-700 bg-red-100 px-1.5 py-0.5 rounded-full">Estourado</span>}
                     </span>
-                    <span className={cn("font-bold whitespace-nowrap", cheio ? "text-red-600" : perto ? "text-amber-600" : "text-slate-500")}>
+                    <span className={cn("font-bold whitespace-nowrap", cheio ? "text-red-700" : perto ? "text-amber-700" : "text-slate-500")}>
                       {R(b.gasto)} de {R(b.limit_value)}
                     </span>
                   </div>
@@ -342,7 +342,7 @@ export default function Dashboard({ onRapido }: { onRapido: (e: EntradaRapida) =
             {atalhos.map(([nome, de, ate]) => (
               <button key={nome} onClick={() => setPainel({ ...painel, de, ate })} aria-pressed={painel.de === de && painel.ate === ate}
                 className={cn("shrink-0 px-4 rounded-full text-xs font-bold border",
-                  painel.de === de && painel.ate === ate ? "bg-emerald-600 text-white border-emerald-600" : "bg-white text-slate-600 border-slate-200")}>{nome}</button>
+                  painel.de === de && painel.ate === ate ? "bg-emerald-700 text-white border-emerald-700" : "bg-white text-slate-600 border-slate-200")}>{nome}</button>
             ))}
           </FaixaRolavel>
         </div>

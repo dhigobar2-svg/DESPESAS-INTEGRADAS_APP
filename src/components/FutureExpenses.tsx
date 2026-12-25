@@ -115,7 +115,7 @@ export default function FutureExpenses({ filter }: Props) {
         {/* Date badge */}
         <div className={cn(
           "w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white shrink-0",
-          isOverdueSection ? "bg-red-600" : isUrgent ? "bg-red-500" : isWarning ? "bg-amber-500" : "bg-slate-600",
+          isOverdueSection ? "bg-red-700" : isUrgent ? "bg-red-600" : isWarning ? "bg-amber-700" : "bg-slate-600",
         )}>
           <span className="text-base font-black leading-none">{dueDate.getDate()}</span>
           <span className="text-[11px] font-bold">
@@ -134,7 +134,7 @@ export default function FutureExpenses({ filter }: Props) {
               </span>
             )}
             {recorrente(e) && (
-              <span className="shrink-0 flex items-center gap-0.5 text-[9px] font-bold text-violet-500 bg-violet-100 px-1.5 py-0.5 rounded-full uppercase tracking-widest">
+              <span className="shrink-0 flex items-center gap-0.5 text-[9px] font-bold text-violet-700 bg-violet-100 px-1.5 py-0.5 rounded-full uppercase tracking-widest">
                 <RefreshCw size={8} />
                 REC
               </span>
@@ -154,7 +154,7 @@ export default function FutureExpenses({ filter }: Props) {
           )}
           {/* Overdue indicator */}
           {isOverdueSection && (
-            <p className="text-[11px] font-bold text-red-600 mt-0.5 flex items-center gap-1">
+            <p className="text-[11px] font-bold text-red-700 mt-0.5 flex items-center gap-1">
               <AlertTriangle size={10} />
               {daysLate === 1 ? "Vencida há 1 dia" : `Vencida há ${daysLate} dias`}
             </p>
@@ -163,7 +163,7 @@ export default function FutureExpenses({ filter }: Props) {
           {!isOverdueSection && isWarning && (
             <p className={cn(
               "text-[11px] font-bold mt-0.5 flex items-center gap-1",
-              isUrgent ? "text-red-500" : "text-amber-500",
+              isUrgent ? "text-red-700" : "text-amber-700",
             )}>
               <Clock size={10} />
               {daysUntil === 0
@@ -242,7 +242,7 @@ export default function FutureExpenses({ filter }: Props) {
             <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">Vencidas · {filteredOverdue.length}</p>
             <BotaoExplicar explica={explicaVencidas} className="-mt-3 -mr-3" />
           </div>
-          <p className={cn("text-lg min-[400px]:text-xl font-black tracking-tight", filteredOverdue.length ? "text-red-600" : "text-slate-800")}>
+          <p className={cn("text-lg min-[400px]:text-xl font-black tracking-tight", filteredOverdue.length ? "text-red-700" : "text-slate-800")}>
             {reais(soma(filteredOverdue))}
           </p>
         </div>
@@ -271,7 +271,7 @@ export default function FutureExpenses({ filter }: Props) {
           {/* ── Overdue section ──────────────────────────────────────────────── */}
           {filteredOverdue.length > 0 && (
             <div className="card overflow-hidden border border-red-200">
-              <div className="bg-red-500 px-5 py-3.5 flex justify-between items-center">
+              <div className="bg-red-600 px-5 py-3.5 flex justify-between items-center">
                 <div className="flex items-center gap-2">
                   <AlertTriangle size={14} className="text-white" />
                   <span className="text-xs font-black uppercase tracking-widest text-white">
@@ -301,7 +301,7 @@ export default function FutureExpenses({ filter }: Props) {
                   <span className="text-xs font-black uppercase tracking-widest text-slate-700">
                     {format(monthDate, "MMMM yyyy", { locale: ptBR })}
                   </span>
-                  <span className="text-sm font-black text-red-500">
+                  <span className="text-sm font-black text-red-700">
                     {reais(monthTotal)}
                   </span>
                 </div>

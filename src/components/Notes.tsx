@@ -190,13 +190,13 @@ export default function Notes() {
                       {/* Delete — always visible, works on touch */}
                       <button
                         onClick={e => { e.stopPropagation(); setConfirmId(note.id); }}
-                        className="w-11 h-11 -mt-2 -mr-2 shrink-0 flex items-center justify-center text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        className="w-11 h-11 -mt-2 -mr-2 shrink-0 flex items-center justify-center text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
                         title="Excluir" aria-label={`Excluir a nota ${note.title || "sem título"}`}
                       >
                         <Trash2 size={18} />
                       </button>
                     </div>
-                    <p className="text-[11px] font-bold text-amber-600 uppercase tracking-widest mt-2">
+                    <p className="text-[11px] font-bold text-amber-700 uppercase tracking-widest mt-2">
                       {formatDate(note.updated_at)}
                     </p>
                   </div>
@@ -229,7 +229,7 @@ export default function Notes() {
               <button
                 onClick={saveEditing}
                 title="Voltar"
-                className="flex items-center gap-0.5 py-1 text-sm font-bold text-amber-600 hover:text-amber-800 active:scale-95 transition-all min-w-[64px]"
+                className="flex items-center gap-0.5 py-1 text-sm font-bold text-amber-700 hover:text-amber-800 active:scale-95 transition-all min-w-[64px]"
               >
                 <ChevronLeft size={20} />
                 Voltar
@@ -241,7 +241,7 @@ export default function Notes() {
                 {!isNew && (
                   <button
                     onClick={() => setConfirmId(editing.id)}
-                    className="w-11 h-11 flex items-center justify-center text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                    className="w-11 h-11 flex items-center justify-center text-red-700 hover:bg-red-50 rounded-lg transition-colors"
                     title="Excluir nota" aria-label="Excluir nota"
                   >
                     <Trash2 size={16} />
@@ -249,7 +249,7 @@ export default function Notes() {
                 )}
                 <button
                   onClick={saveEditing}
-                  className="text-sm font-black text-amber-600 hover:text-amber-800 transition-colors"
+                  className="text-sm font-black text-amber-700 hover:text-amber-800 transition-colors"
                 >
                   Salvar
                 </button>
@@ -323,7 +323,7 @@ export default function Notes() {
                 </button>
                 <button
                   onClick={() => deleteNote(confirmId)}
-                  className="flex-1 py-2.5 rounded-2xl bg-red-500 text-white text-sm font-bold hover:bg-red-600 transition-colors"
+                  className="flex-1 py-2.5 rounded-2xl bg-red-600 text-white text-sm font-bold hover:bg-red-700 transition-colors"
                 >
                   Excluir
                 </button>

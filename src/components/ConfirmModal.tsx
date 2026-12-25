@@ -41,7 +41,7 @@ export default function ConfirmModal({
             className="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl p-8 text-center"
           >
             <div className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-4 ${danger ? "bg-red-100" : "bg-emerald-100"}`}>
-              <AlertTriangle size={28} className={danger ? "text-red-600" : "text-emerald-600"} />
+              <AlertTriangle size={28} className={danger ? "text-red-700" : "text-emerald-700"} />
             </div>
             <h2 id="confirmar-titulo" className="text-lg font-black tracking-tight mb-2 break-words">{title}</h2>
             <p id="confirmar-texto" className="text-sm text-slate-600 mb-8">{message}</p>
@@ -55,7 +55,7 @@ export default function ConfirmModal({
               <button
                 onClick={onConfirm}
                 className={`flex-1 text-white py-3 rounded-2xl font-bold text-xs uppercase tracking-widest transition-colors ${
-                  danger ? "bg-red-600 hover:bg-red-700" : "bg-emerald-600 hover:bg-emerald-700"
+                  danger ? "bg-red-600 hover:bg-red-700" : "bg-emerald-700 hover:bg-emerald-800"
                 }`}
               >
                 {confirmLabel}

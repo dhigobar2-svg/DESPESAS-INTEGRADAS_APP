@@ -225,7 +225,7 @@ export default function Settings() {
                 ? <img src={profile.photo} alt="Perfil" className="w-full h-full object-cover" />
                 : <User size={32} className="text-slate-500" />}
             </div>
-            <label className="absolute bottom-0 right-0 bg-emerald-600 text-white w-11 h-11 -mb-2 -mr-3 flex items-center justify-center rounded-full border-4 border-white cursor-pointer hover:bg-emerald-700">
+            <label className="absolute bottom-0 right-0 bg-emerald-700 text-white w-11 h-11 -mb-2 -mr-3 flex items-center justify-center rounded-full border-4 border-white cursor-pointer hover:bg-emerald-800">
               <Camera size={16} />
               <input ref={profilePhotoRef} type="file" accept="image/*" className="sr-only" aria-label="Trocar a foto do perfil" onChange={handleProfilePhoto} />
             </label>
@@ -283,7 +283,7 @@ export default function Settings() {
           {responsibles.map(r => <option key={r.id} value={r.name}>{r.name}</option>)}
         </select>
         {responsibles.length === 0 && (
-          <p className="text-[11px] text-amber-600 mt-2">
+          <p className="text-[11px] text-amber-700 mt-2">
             Cadastre os responsáveis abaixo para poder escolher.
           </p>
         )}

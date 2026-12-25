@@ -376,3 +376,27 @@ export function compressImage(dataUrl: string, maxDim = 300, quality = 0.75): Pr
     img.src = dataUrl;
   });
 }
+
+/** Luminância relativa (WCAG) de uma cor em 0 a 255. */
+const luminancia = (c: number[]) => {
+  const [r, g, b] = c.map(v => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+/**
+ * Escurece a cor escolhida pela família só até a letra ficar legível (4,5:1) sobre o
+ * fundo claro da própria cor (`cor + "22"`). A cor guardada não muda.
+ */
+export function corDeTexto(cor: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(cor);
+  if (!m) return "#334155";
+  const base = [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16));
+  // 0x22/255 da cor sobre a linha mais escura em que a etiqueta aparece (violeta claro).
+  const fundo = luminancia(base.map((v, i) => v * (34 / 255) + [245, 243, 255][i] * (221 / 255)));
+  let c = base;
+  for (let f = 1; f > 0; f -= 0.04) {
+    c = base.map(v => Math.round(v * f));
+    if ((fundo + 0.05) / (luminancia(c) + 0.05) >= 4.6) break;
+  }
+  return "#" + c.map(v => v.toString(16).padStart(2, "0")).join("");
+}

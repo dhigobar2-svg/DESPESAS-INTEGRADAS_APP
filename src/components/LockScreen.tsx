@@ -67,7 +67,7 @@ export default function LockScreen() {
                 onClick={() => setMostrarSenha(m => !m)}
                 aria-label={mostrarSenha ? "Ocultar senha" : "Mostrar senha"}
                 title={mostrarSenha ? "Ocultar senha" : "Mostrar senha"}
-                className="absolute right-1 top-1/2 -translate-y-1/2 w-11 h-11 flex items-center justify-center text-slate-600 hover:text-emerald-600 active:scale-95 transition-all"
+                className="absolute right-1 top-1/2 -translate-y-1/2 w-11 h-11 flex items-center justify-center text-slate-600 hover:text-emerald-700 active:scale-95 transition-all"
               >
                 {mostrarSenha ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
@@ -75,7 +75,7 @@ export default function LockScreen() {
             <button
               type="button"
               onClick={() => setTecladoNumerico(t => !t)}
-              className="mt-1 text-[11px] font-bold text-slate-600 hover:text-emerald-600 transition-colors"
+              className="mt-1 text-[11px] font-bold text-slate-600 hover:text-emerald-700 transition-colors"
             >
               {tecladoNumerico ? "Usar teclado completo (letras)" : "Usar teclado numérico"}
             </button>

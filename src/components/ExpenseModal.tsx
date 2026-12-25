@@ -318,12 +318,12 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
                         <div className="flex gap-2">
                           <button type="button" onClick={() => mudar({ valorEhTotal: true })} aria-pressed={valorEhTotal}
                             className={cn("flex-1 py-2 rounded-xl text-[11px] font-bold uppercase tracking-widest transition-colors",
-                              valorEhTotal ? "bg-emerald-600 text-white" : "bg-white text-slate-500 border border-slate-200")}>
+                              valorEhTotal ? "bg-emerald-700 text-white" : "bg-white text-slate-500 border border-slate-200")}>
                             Valor total
                           </button>
                           <button type="button" onClick={() => mudar({ valorEhTotal: false })} aria-pressed={!valorEhTotal}
                             className={cn("flex-1 py-2 rounded-xl text-[11px] font-bold uppercase tracking-widest transition-colors",
-                              !valorEhTotal ? "bg-emerald-600 text-white" : "bg-white text-slate-500 border border-slate-200")}>
+                              !valorEhTotal ? "bg-emerald-700 text-white" : "bg-white text-slate-500 border border-slate-200")}>
                             Valor da parcela
                           </button>
                         </div>
@@ -361,12 +361,12 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
                       : "border-slate-200 bg-slate-50 hover:border-slate-300"
                   }`}
                 >
-                  <RefreshCw size={18} className={isRecurring ? "text-orange-500" : "text-slate-600"} />
+                  <RefreshCw size={18} className={isRecurring ? "text-orange-700" : "text-slate-600"} />
                   <div className="flex-1">
                     <p className={`text-sm font-bold ${isRecurring ? "text-orange-700" : "text-slate-600"}`}>
                       Repetir automaticamente
                     </p>
-                    <p className={`text-[11px] mt-0.5 ${isRecurring ? "text-orange-500" : "text-slate-600"}`}>
+                    <p className={`text-[11px] mt-0.5 ${isRecurring ? "text-orange-700" : "text-slate-600"}`}>
                       {isRecurring
                         ? `Lançada automaticamente ${rotuloEscolhido.toLowerCase()}, no mesmo dia do vencimento. Desligue para parar.`
                         : editing && linkedTemplate
@@ -415,7 +415,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
                         Cancelar
                       </button>
                       <button type="submit"
-                        className="flex-1 bg-emerald-600 text-white py-4 rounded-2xl font-bold text-xs uppercase tracking-widest shadow-lg shadow-emerald-500/20 hover:bg-emerald-700 transition-colors">
+                        className="flex-1 bg-emerald-700 text-white py-4 rounded-2xl font-bold text-xs uppercase tracking-widest shadow-lg shadow-emerald-500/20 hover:bg-emerald-800 transition-colors">
                         Salvar
                       </button>
                     </div>

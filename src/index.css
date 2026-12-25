@@ -58,9 +58,9 @@
     margin: 0;
   }
   .btn-primary {
-    @apply bg-emerald-600 text-white font-bold text-xs uppercase tracking-widest
+    @apply bg-emerald-700 text-white font-bold text-xs uppercase tracking-widest
            rounded-2xl px-5 py-3 shadow-lg shadow-emerald-500/20
-           hover:bg-emerald-700 active:scale-95 transition-all;
+           hover:bg-emerald-800 active:scale-95 transition-all;
   }
   .btn-secondary {
     @apply bg-slate-100 text-slate-600 font-bold text-xs uppercase tracking-widest

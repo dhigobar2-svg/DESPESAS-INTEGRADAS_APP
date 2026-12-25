@@ -21,12 +21,12 @@ export function Campo({ id, rotulo, obrigatorio, erro, nota, className, children
     </div>
   );
 }
-const Obrigatorio = () => <><span aria-hidden="true" className="text-red-600"> *</span><span className="sr-only"> (obrigatório)</span></>;
+const Obrigatorio = () => <><span aria-hidden="true" className="text-red-700"> *</span><span className="sr-only"> (obrigatório)</span></>;
 const Erro = ({ id, erro }: { id: string; erro?: string }) => erro
   ? <p id={`${id}-erro`} className="flex items-start gap-1 text-xs font-bold text-red-700 mt-1"><CircleAlert size={14} className="shrink-0 mt-px" /> {erro}</p> : null;
 
 export const LegendaObrigatorio = () =>
-  <p className="text-xs text-slate-600"><span aria-hidden="true" className="text-red-600 font-bold">*</span> Campos obrigatórios.</p>;
+  <p className="text-xs text-slate-600"><span aria-hidden="true" className="text-red-700 font-bold">*</span> Campos obrigatórios.</p>;
 
 export const idCampo = (prefixo: string, c: NomeCampo) => `${prefixo}-${c}`;
 

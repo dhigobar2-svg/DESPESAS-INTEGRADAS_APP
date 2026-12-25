@@ -215,12 +215,12 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
                     form.recurring ? "border-teal-400 bg-teal-50" : "border-slate-200 bg-slate-50 hover:border-slate-300",
                   )}
                 >
-                  <RefreshCw size={18} className={form.recurring ? "text-teal-500" : "text-slate-600"} />
+                  <RefreshCw size={18} className={form.recurring ? "text-teal-700" : "text-slate-600"} />
                   <div className="flex-1">
                     <p className={cn("text-sm font-bold", form.recurring ? "text-teal-700" : "text-slate-600")}>
                       Repetir automaticamente
                     </p>
-                    <p className={cn("text-[11px] mt-0.5", form.recurring ? "text-teal-500" : "text-slate-600")}>
+                    <p className={cn("text-[11px] mt-0.5", form.recurring ? "text-teal-700" : "text-slate-600")}>
                       {form.recurring
                         ? `Lançada automaticamente ${rotuloEscolhido.toLowerCase()}, no mesmo dia. Desligue para parar.`
                         : "Marque para que esta entrada se repita automaticamente."}
@@ -262,7 +262,7 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
                       Cancelar
                     </button>
                     <button type="submit"
-                      className="flex-1 bg-emerald-600 text-white py-4 rounded-2xl font-bold text-xs uppercase tracking-widest shadow-lg shadow-emerald-500/20 hover:bg-emerald-700 transition-colors flex items-center justify-center gap-2">
+                      className="flex-1 bg-emerald-700 text-white py-4 rounded-2xl font-bold text-xs uppercase tracking-widest shadow-lg shadow-emerald-500/20 hover:bg-emerald-800 transition-colors flex items-center justify-center gap-2">
                       <Check size={14} /> Salvar
                     </button>
                   </div>

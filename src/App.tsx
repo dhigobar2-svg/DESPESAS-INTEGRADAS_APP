@@ -68,7 +68,7 @@ const MenuButton = ({
       {badge !== undefined && badge > 0 && (
         <span aria-hidden className={cn(
           "absolute -top-2 -right-2 min-w-6 h-6 px-1.5 text-white text-[11px] font-black rounded-full flex items-center justify-center ring-2 ring-white",
-          badgeUrgent ? "bg-amber-500" : "bg-red-500",
+          badgeUrgent ? "bg-amber-700" : "bg-red-600",
         )}>
           {badge > 9 ? "9+" : badge}
         </span>
@@ -427,7 +427,7 @@ function Shell() {
                   há uma faixa de aviso (offline / modo local) ele não sobe, para
                   não cobrir o aviso. */}
               <div className={cn(
-                "bg-gradient-to-br from-emerald-600 to-green-700 rounded-[1.75rem] shadow-xl shadow-emerald-900/20 p-2 sm:p-4 relative",
+                "bg-gradient-to-br from-emerald-700 to-green-800 rounded-[1.75rem] shadow-xl shadow-emerald-900/20 p-2 sm:p-4 relative",
                 temBanner ? "mt-1" : "-mt-14",
               )}>
                 <div className="flex items-center gap-2.5 px-2 sm:px-1.5 pt-1.5 sm:pt-1 pb-3.5">
@@ -464,9 +464,9 @@ function Shell() {
                         <Coins size={22} />
                       </span>
                       <span className="min-w-0">
-                        <span className="block text-[10px] font-black uppercase tracking-widest text-white/80">Total Geral</span>
+                        <span className="block text-[10px] font-black uppercase tracking-widest text-white">Total Geral</span>
                         <span className="block text-xl font-black tracking-tight text-white truncate">{reais(r.total)}</span>
-                        <span className="block text-[11px] font-medium text-white/85">Despesas de {rotuloMes(r.mes)}, pagas ou não</span>
+                        <span className="block text-[11px] font-medium text-white">Despesas de {rotuloMes(r.mes)}, pagas ou não</span>
                       </span>
                     </button>
                     <BotaoExplicar explica={explica("total")} valor={reais(r.total)} className="text-white" />
@@ -484,9 +484,9 @@ function Shell() {
                         <Clock size={17} />
                       </span>
                       <span className="text-left min-w-0">
-                        <span className="block text-[9px] font-black uppercase tracking-widest text-white/85">Pendente</span>
+                        <span className="block text-[9px] font-black uppercase tracking-widest text-white">Pendente</span>
                         <span className="block text-xl font-black tracking-tight text-white truncate">{reais(r.pendente)}</span>
-                        <span className="block text-[11px] font-medium text-white/85">Falta pagar até {diaMes(r.fimMes)}, com atrasadas</span>
+                        <span className="block text-[11px] font-medium text-white">Falta pagar até {diaMes(r.fimMes)}, com atrasadas</span>
                       </span>
                     </button>
                     <BotaoExplicar explica={explica("pendente")} valor={reais(r.pendente)} className="text-white" />
@@ -499,7 +499,7 @@ function Shell() {
                   <ResumoTile
                     className="border-b border-r border-slate-100 lg:border-b-0"
                     icon={ArrowDown} iconClass="bg-emerald-600"
-                    label="Entradas" valor={reais(r.recebido)} valorClass="text-emerald-600"
+                    label="Entradas" valor={reais(r.recebido)} valorClass="text-emerald-700"
                     legenda={r.aReceber > 0 ? `Já recebido. Mais ${reais(r.aReceber)} a receber` : `Recebido em ${rotuloMes(r.mes)}`}
                     explicacao={explica("entradas")} onClick={goToIncomes}
                   />
@@ -511,7 +511,7 @@ function Shell() {
                     icon={r.saldoAtual >= 0 ? TrendingUp : TrendingDown}
                     iconClass={r.saldoAtual >= 0 ? "bg-lime-500" : "bg-red-500"}
                     label="Saldo atual" valor={reais(r.saldoAtual, true)}
-                    valorClass={r.saldoAtual >= 0 ? "text-emerald-600" : "text-red-600"}
+                    valorClass={r.saldoAtual >= 0 ? "text-emerald-700" : "text-red-700"}
                     legenda={`Recebido menos pago. Previsto no mês: ${reais(r.previsto)}`}
                     explicacao={explica("saldo")} onClick={() => handleTabChange("overview")}
                   />
@@ -527,7 +527,7 @@ function Shell() {
                   />
                   <ResumoTile
                     icon={CalendarSync} iconClass="bg-emerald-500"
-                    label="Recorrente/mês" valor={reais(r.recorrenteMes)} valorClass="text-emerald-600"
+                    label="Recorrente/mês" valor={reais(r.recorrenteMes)} valorClass="text-emerald-700"
                     legenda={`${r.recorrentes} ${r.recorrentes === 1 ? "despesa que se repete" : "despesas que se repetem"}`}
                     explicacao={explica("recorrente")} onClick={() => goToFutures("recurring")}
                   />
@@ -545,7 +545,7 @@ function Shell() {
                       <span className="block text-sm font-black">
                         {contagem(r.vencidas.length)} conta{r.vencidas.length > 1 ? "s" : ""} vencida{r.vencidas.length > 1 ? "s" : ""} · {reais(r.totalVencidas)}
                       </span>
-                      <span className="block text-xs font-medium text-white/90">
+                      <span className="block text-xs font-medium text-white">
                         {r.vencidas.slice(0, 3).map(e => e.description).join(", ")}{r.vencidas.length > 3 ? ` e mais ${r.vencidas.length - 3}` : ""}
                       </span>
                     </span>

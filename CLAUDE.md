@@ -477,6 +477,10 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
 - **Toda janela usa `useJanela`** (`lib/janela.ts`): recebe o foco, prende o Tab e devolve o
   foco ao fechar. Passe `onEsc` só onde fechar não perde o que foi digitado.
 - Texto cinza: `text-slate-600`, ou `text-slate-500` sobre branco. Nunca 400 ou 300.
+- Letra colorida usa o tom **700** (`emerald`, `red`, `amber`, `teal`, `orange`); violeta, 600 ou 700.
+  Letra branca pede fundo `emerald-700`, `red-600`, `amber-700` ou mais escuro. Os tons 400 a
+  600 ficam para ícones, barras e gráficos. Cor escolhida pela família vira letra com
+  `corDeTexto` (`lib/utils.ts`), que garante 4,5:1 sem mudar a cor guardada.
 - **Nome nunca é cortado com `truncate`**: usa `break-words`, e as ações ficam numa linha própria.
 - Fila que rola para o lado usa `FaixaRolavel`; lista que rola para baixo, `HaMais`. As duas
   mostram que há mais itens.

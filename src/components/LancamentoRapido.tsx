@@ -371,7 +371,7 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
 
           {fase === "lendo" && (
             <div className="py-8 text-center space-y-4">
-              <Loader2 size={32} className="animate-spin text-emerald-600 mx-auto" />
+              <Loader2 size={32} className="animate-spin text-emerald-700 mx-auto" />
               <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
                 <div className="h-full bg-emerald-500 transition-all" style={{ width: `${Math.max(5, progresso * 100)}%` }} />
               </div>
@@ -386,7 +386,7 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
                 hidden={teclado}
                 aria-label={ouvindo ? "Parar de ouvir" : "Começar a falar"}
                 className={cn("mx-auto w-24 h-24 rounded-full text-white flex items-center justify-center shadow-xl transition-all active:scale-95",
-                  ouvindo ? "bg-red-500 animate-pulse" : "bg-emerald-600")}>
+                  ouvindo ? "bg-red-600 animate-pulse" : "bg-emerald-700")}>
                 {ouvindo ? <Square size={32} /> : <Mic size={38} />}
               </button>
               <p className="text-center text-sm font-bold text-slate-600">{teclado ? "Toque no microfone do teclado e fale" : fechando && ouvindo ? "Escrevendo o que você disse…"
@@ -432,7 +432,7 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
                 <div className="flex items-center justify-between -mt-1">
                   <p className="text-sm font-black">Item {idx + 1}</p>
                   <button type="button" onClick={() => setItens(p => p.filter(x => x.id !== i.id))} aria-label={`Remover item ${idx + 1}`}
-                    className="w-11 h-11 -mr-2 flex items-center justify-center text-slate-500 hover:text-red-600"><Trash2 size={18} /></button>
+                    className="w-11 h-11 -mr-2 flex items-center justify-center text-slate-500 hover:text-red-700"><Trash2 size={18} /></button>
                 </div>
               )}
               {i.lido && (

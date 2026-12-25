@@ -347,7 +347,7 @@ export default function ExpenseList({
         </div>
         <button onClick={() => { setTodas(v => !v); resetPage(); }} aria-pressed={todas}
           className={cn("px-4 py-3.5 rounded-2xl text-xs font-bold uppercase tracking-wide border transition-colors",
-            todas ? "bg-emerald-600 text-white border-emerald-600" : "bg-white text-slate-600 border-slate-200")}>
+            todas ? "bg-emerald-700 text-white border-emerald-700" : "bg-white text-slate-600 border-slate-200")}>
           Todas
         </button>
       </div>
@@ -366,8 +366,8 @@ export default function ExpenseList({
       <div className="grid grid-cols-3 divide-x divide-slate-100 text-center pb-1">
         {[
           { r: "Total",     v: soma(doPeriodo),                       c: "text-slate-800" },
-          { r: "Pago",      v: soma(doPeriodo.filter(e => e.paid)),   c: "text-emerald-600" },
-          { r: "Em aberto", v: soma(doPeriodo.filter(e => !e.paid)),  c: "text-amber-600" },
+          { r: "Pago",      v: soma(doPeriodo.filter(e => e.paid)),   c: "text-emerald-700" },
+          { r: "Em aberto", v: soma(doPeriodo.filter(e => !e.paid)),  c: "text-amber-700" },
         ].map(x => (
           <div key={x.r} className="px-1 min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-widest text-slate-600">{x.r}</p>
@@ -377,7 +377,7 @@ export default function ExpenseList({
       </div>
       </div>
       {atrasadas.length > 0 && (
-        <p className="text-xs font-bold text-red-600 px-1">
+        <p className="text-xs font-bold text-red-700 px-1">
           {atrasadas.length} vencida{atrasadas.length > 1 ? "s" : ""} em aberto · {reais(soma(atrasadas))}
         </p>
       )}
@@ -402,19 +402,19 @@ export default function ExpenseList({
         <div className="card p-3 flex flex-wrap items-center gap-2 border-emerald-200 bg-emerald-50/60">
           <span className="text-xs font-black uppercase tracking-widest text-emerald-700 flex-1">
             {selecionados.length} selecionada{selecionados.length > 1 ? "s" : ""}
-            <span className="text-emerald-600 font-bold normal-case tracking-normal">
+            <span className="text-emerald-700 font-bold normal-case tracking-normal">
               {" · "}
               {reais(soma(marcadas))}
             </span>
           </span>
           <button
             onClick={pagarMarcadas}
-            className="px-3 py-2 rounded-xl bg-emerald-600 text-white text-[12px] font-black uppercase tracking-widest flex items-center gap-1.5 active:scale-95 transition-transform">
+            className="px-3 py-2 rounded-xl bg-emerald-700 text-white text-[12px] font-black uppercase tracking-widest flex items-center gap-1.5 active:scale-95 transition-transform">
             <CheckCircle2 size={14} /> Marcar pagas
           </button>
           <button
             onClick={() => setConfirmLote(true)}
-            className="px-3 py-2 rounded-xl bg-white border border-red-200 text-red-600 text-[12px] font-black uppercase tracking-widest flex items-center gap-1.5 active:scale-95 transition-transform">
+            className="px-3 py-2 rounded-xl bg-white border border-red-200 text-red-700 text-[12px] font-black uppercase tracking-widest flex items-center gap-1.5 active:scale-95 transition-transform">
             <Trash2 size={14} /> Excluir
           </button>
           <button
@@ -477,7 +477,7 @@ export default function ExpenseList({
                   <p className="ml-auto text-sm font-black whitespace-nowrap">{reais(expense.value)}</p>
                 </div>
                 <p className="text-[12px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                  <span className={cn("font-bold", vencida ? "text-red-600" : "text-slate-600")}>
+                  <span className={cn("font-bold", vencida ? "text-red-700" : "text-slate-600")}>
                     {vencida ? "Venceu " : ""}{expense.due_date ? format(parseISO(expense.due_date), "dd/MM/yyyy") : "Sem data"}
                   </span>
                   <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: cat?.color ?? "#cbd5e1" }} />
