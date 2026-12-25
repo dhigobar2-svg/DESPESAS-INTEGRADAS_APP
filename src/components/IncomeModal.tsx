@@ -1,28 +1,14 @@
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { format } from "date-fns";
-import { RefreshCw, AlertTriangle, X, Check } from "lucide-react";
+import { RefreshCw, X, Check } from "lucide-react";
 import { Income } from "../types";
 import { useData } from "../context/DataContext";
-import { generateId, cn } from "../lib/utils";
+import { generateId, cn, formatCurrency } from "../lib/utils";
+import { avisosDoFormulario, dataBR, errosDoFormulario, FREQUENCIAS, partesFrequencia, provavelDuplicada, type Formulario } from "../lib/validar";
+import { sugerirCategoria } from "../lib/interpretar";
+import { Campo, ConfirmarAvisos, EscolhaCategoria, EscolhaResponsavel, idCampo, LegendaObrigatorio, listarErros, ResumoErros } from "./Campos";
 import CurrencyInput from "./CurrencyInput";
-
-// Frequências oferecidas na interface. Cada uma vira um par
-// (frequency, interval_n) — o usuário escolhe uma coisa só.
-const FREQUENCIAS = [
-  { valor: "weekly-1",  rotulo: "Toda semana" },
-  { valor: "weekly-2",  rotulo: "A cada 15 dias" },
-  { valor: "monthly-1", rotulo: "Todo mês" },
-  { valor: "monthly-2", rotulo: "A cada 2 meses" },
-  { valor: "monthly-3", rotulo: "A cada 3 meses" },
-  { valor: "monthly-6", rotulo: "A cada 6 meses" },
-  { valor: "yearly-1",  rotulo: "Todo ano" },
-] as const;
-
-const partesFrequencia = (v: string) => {
-  const [freq, n] = v.split("-");
-  return { frequency: freq as "weekly" | "monthly" | "yearly", interval_n: Number(n) };
-};
 
 interface Props {
   open:    boolean;
@@ -30,11 +16,17 @@ interface Props {
   onClose: () => void;
 }
 
+/** As entradas já lançadas ensinam o tipo, no formato que o interpretador lê. */
+export const comoDespesas = (incomes: Income[]) => incomes.map(i => ({
+  id: i.id, category_id: i.type, description: i.description, date: i.date, due_date: i.date,
+  value: i.value, responsible_id: i.responsible_id ?? "", paid: 1,
+}));
+
 const emptyForm = (): Partial<Income> => ({
   description: "",
   value: undefined,
   date: format(new Date(), "yyyy-MM-dd"),
-  type: "salario",
+  type: "",
   responsible_id: "",
   notes: "",
   recurring: 0,
@@ -47,13 +39,17 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
   } = useData();
 
   const [form,          setForm]          = useState<Partial<Income>>(emptyForm());
-  const [pendingIncome, setPendingIncome] = useState<Income | null>(null);
+  const [avisos,        setAvisos]        = useState<string[]>([]);
+  const [doAparelho,    setDoAparelho]    = useState(false);
+  const [vez,           setVez]           = useState(0);
+  const mudar = (p: Partial<Income>) => { setForm(f => ({ ...f, ...p })); setAvisos([]); };
   const [freqEscolhida, setFreqEscolhida] = useState("monthly-1");
   const rotuloEscolhido = FREQUENCIAS.find(f => f.valor === freqEscolhida)?.rotulo ?? "todo mês";
 
   // Initialise form whenever the modal (re)opens.
   useEffect(() => {
     if (!open) return;
+    const dono = editing ? undefined : responsibles.find(r => deviceUser && r.name === deviceUser)?.id;
     if (editing) {
       const tpl = editing.recurring_income_id
         ? recurringIncomes.find(r => r.id === editing.recurring_income_id)
@@ -61,10 +57,12 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
       setForm({ ...editing, recurring: tpl && tpl.active ? 1 : 0 });
       setFreqEscolhida(tpl ? `${tpl.frequency ?? "monthly"}-${tpl.interval_n ?? 1}` : "monthly-1");
     } else {
-      setForm({ ...emptyForm(), type: incomeTypes[0]?.id ?? "salario" });
+      setForm({ ...emptyForm(), responsible_id: dono ?? "" });
       setFreqEscolhida("monthly-1");
     }
-    setPendingIncome(null);
+    setDoAparelho(!!dono);
+    setAvisos([]);
+    setVez(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing?.id]);
 
@@ -100,37 +98,42 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
       saveIncome({ ...income, recurring: 0 }, !!editing);
       if (linked && linked.active) saveRecurringIncome({ ...linked, active: 0 }, true);
     }
-    setPendingIncome(null);
     onClose();
   };
 
+  const completo: Formulario = {
+    description: form.description ?? "", value: form.value, date: form.date ?? "", due_date: form.date ?? "",
+    category_id: form.type || (incomeTypes.length ? "" : "outro"), responsible_id: form.responsible_id ?? "",
+    parcelas: 1, valorEhTotal: true, repetir: form.recurring ? freqEscolhida : "",
+  };
+  const erros = errosDoFormulario(completo, { temCategorias: incomeTypes.length > 0, temResponsaveis: false }, true);
+  const visto = vez ? erros : {};
+  const id = (c: Parameters<typeof idCampo>[1]) => idCampo("ent", c);
+
+  const montar = (): Income => ({
+    id:                  editing?.id ?? generateId(),
+    description:         completo.description.trim(),
+    value:               form.value!,
+    date:                completo.date,
+    type:                completo.category_id,
+    responsible_id:      form.responsible_id || undefined,
+    notes:               form.notes?.trim() || undefined,
+    recurring:           form.recurring ?? 0,
+    recurring_income_id: form.recurring_income_id,
+    created_by:          editing?.created_by ?? (deviceUser || undefined),
+  });
+
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!form.description?.trim() || !form.value || !form.date || !form.type) return;
-
-    const income: Income = {
-      id:                  editing?.id ?? generateId(),
-      description:         form.description.trim(),
-      value:               Number(form.value),
-      date:                form.date,
-      type:                form.type,
-      responsible_id:      form.responsible_id || undefined,
-      notes:               form.notes?.trim() || undefined,
-      recurring:           form.recurring ?? 0,
-      recurring_income_id: form.recurring_income_id,
-      created_by:          editing?.created_by ?? (deviceUser || undefined),
-    };
-
-    if (!editing) {
-      const isDup = incomes.some(i =>
-        i.description.toLowerCase() === income.description.toLowerCase() &&
-        i.date === income.date &&
-        Math.abs(i.value - income.value) < 0.01 &&
-        i.type === income.type,
-      );
-      if (isDup) { setPendingIncome(income); return; }
-    }
-
+    if (Object.keys(erros).length) { setVez(v => v + 1); return; }
+    const income = montar();
+    const mexeu = !editing || (["description", "value", "date"] as const).some(c => editing[c] !== income[c]);
+    const igual = mexeu ? provavelDuplicada(income, incomes) : undefined;
+    const lista = [
+      ...avisosDoFormulario(completo, format(new Date(), "yyyy-MM-dd"), !income.recurring_income_id),
+      ...(igual ? [`Já existe "${igual.description}" de R$ ${formatCurrency(igual.value)} em ${dataBR(igual.date)}. Pode ser a mesma entrada.`] : []),
+    ];
+    if (lista.length) { setAvisos(lista); return; }
     doSaveIncome(income);
   };
 
@@ -147,51 +150,39 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
             initial={{ opacity: 0, scale: 0.9, y: 20 }}
             animate={{ opacity: 1, scale: 1,   y: 0  }}
             exit={{   opacity: 0, scale: 0.9,  y: 20 }}
+            role="dialog" aria-modal="true" aria-labelledby="ent-titulo"
             className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-y-auto max-h-[90vh]"
           >
-            <div className="p-8">
-              <div className="flex items-center justify-between mb-6">
-                <h2 className="text-xl font-black tracking-tighter uppercase">
+            <div className="p-6">
+              <div className="flex items-center justify-between mb-4">
+                <h2 id="ent-titulo" className="text-xl font-black tracking-tighter uppercase">
                   {editing ? "Editar Entrada" : "Nova Entrada"}
                 </h2>
-                <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-slate-700 transition-colors">
+                <button type="button" onClick={onClose} aria-label="Fechar" className="p-3 -mr-2 text-slate-500 hover:text-slate-700 transition-colors">
                   <X size={18} />
                 </button>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label className="label">Descrição</label>
-                  <input
-                    type="text" required placeholder="Ex: Salário março, Freela…"
-                    value={form.description ?? ""}
-                    onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
-                    className="input"
-                  />
-                </div>
+              <form onSubmit={handleSubmit} noValidate className="space-y-4">
+                <ResumoErros itens={listarErros("ent", visto, { categoria: "Tipo", data: "Data" })} vez={vez} />
+                <LegendaObrigatorio />
+
+                <Campo id={id("descricao")} rotulo="Descrição" obrigatorio erro={visto.descricao}>
+                  {a => <input {...a} type="text" placeholder="Ex: Salário março, Freela…" value={form.description ?? ""}
+                    onChange={e => mudar({ description: e.target.value })} className={cn("input", visto.descricao && "border-red-500")} />}
+                </Campo>
 
                 {/* Data e Valor — duas colunas iguais cobrindo exatamente a
-                    largura do campo Descrição. `min-w-0` impede que a largura
-                    mínima nativa dos campos de data/número estufe a célula. */}
+                    largura do campo Descrição. */}
                 <div className="grid grid-cols-2 gap-4">
-                  <div className="min-w-0">
-                    <label className="label">Data</label>
-                    <input
-                      type="date" required
-                      value={form.date ?? format(new Date(), "yyyy-MM-dd")}
-                      onChange={e => setForm(f => ({ ...f, date: e.target.value }))}
-                      className="input"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <label className="label">Valor (R$)</label>
-                    <CurrencyInput
-                      required
-                      value={form.value}
-                      onChange={v => setForm(f => ({ ...f, value: v }))}
-                      className="font-black"
-                    />
-                  </div>
+                  <Campo id={id("data")} rotulo="Data" obrigatorio erro={visto.data}>
+                    {a => <input {...a} type="date" value={form.date ?? ""} onChange={e => mudar({ date: e.target.value })}
+                      className={cn("input", visto.data && "border-red-500")} />}
+                  </Campo>
+                  <Campo id={id("valor")} rotulo="Valor" obrigatorio erro={visto.valor}>
+                    {a => <CurrencyInput {...a} value={form.value} onChange={value => mudar({ value })}
+                      className={cn("font-black", visto.valor && "border-red-500")} />}
+                  </Campo>
                 </div>
 
                 {!!form.date && form.date > format(new Date(), "yyyy-MM-dd") && (
@@ -200,45 +191,25 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
                   </p>
                 )}
 
-                <div>
-                  <label className="label">Tipo</label>
-                  <select
-                    value={form.type ?? (incomeTypes[0]?.id ?? "outro")}
-                    onChange={e => setForm(f => ({ ...f, type: e.target.value }))}
-                    className="input"
-                  >
-                    {incomeTypes.map(it => <option key={it.id} value={it.id}>{it.name}</option>)}
-                    {incomeTypes.length === 0 && <option value="outro">Outro</option>}
-                  </select>
-                </div>
+                <EscolhaCategoria id={id("categoria")} rotulo="Tipo" opcoes={incomeTypes} valor={form.type ?? ""} erro={visto.categoria}
+                  sugestao={form.type ? undefined : sugerirCategoria(completo.description, { entrada: true, categories: incomeTypes, expenses: comoDespesas(incomes) })}
+                  onChange={type => mudar({ type })} />
 
-                <div>
-                  <label className="label">Responsável</label>
-                  <select
-                    value={form.responsible_id ?? ""}
-                    onChange={e => setForm(f => ({ ...f, responsible_id: e.target.value }))}
-                    className="input"
-                  >
-                    <option value="">Nenhum</option>
-                    {responsibles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-                  </select>
-                </div>
+                <EscolhaResponsavel id={id("responsavel")} rotulo="Quem recebe" pessoas={responsibles} valor={form.responsible_id ?? ""}
+                  semNinguem="Sem responsável" origem={doAparelho ? "aparelho" : undefined}
+                  onChange={responsible_id => { mudar({ responsible_id }); setDoAparelho(false); }} />
 
-                <div>
-                  <label className="label">Observações (opcional)</label>
-                  <input
-                    type="text" placeholder="Notas adicionais…"
-                    value={form.notes ?? ""}
-                    onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
-                    className="input"
-                  />
-                </div>
+                <Campo id="ent-obs" rotulo="Observações (opcional)">
+                  {a => <input {...a} type="text" placeholder="Notas adicionais…" value={form.notes ?? ""}
+                    onChange={e => mudar({ notes: e.target.value })} className="input" />}
+                </Campo>
 
                 {/* Repetir todo mês */}
-                <div
-                  onClick={() => setForm(f => ({ ...f, recurring: f.recurring ? 0 : 1 }))}
+                <button
+                  type="button" role="switch" aria-checked={!!form.recurring}
+                  onClick={() => mudar({ recurring: form.recurring ? 0 : 1 })}
                   className={cn(
-                    "flex items-center gap-3 py-3 px-4 rounded-2xl border-2 cursor-pointer transition-all",
+                    "w-full text-left flex items-center gap-3 py-3 px-4 rounded-2xl border-2 cursor-pointer transition-all",
                     form.recurring ? "border-teal-400 bg-teal-50" : "border-slate-200 bg-slate-50 hover:border-slate-300",
                   )}
                 >
@@ -263,13 +234,14 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
                       </svg>
                     )}
                   </div>
-                </div>
+                </button>
 
                 {/* Frequência — só aparece com a repetição ligada. */}
                 {!!form.recurring && (
                   <div className="rounded-2xl border-2 border-teal-200 bg-teal-50/50 py-3 px-4">
-                    <label className="label">Com que frequência?</label>
+                    <label className="label" htmlFor={id("repetir")}>Com que frequência?</label>
                     <select
+                      id={id("repetir")}
                       value={freqEscolhida}
                       onChange={e => setFreqEscolhida(e.target.value)}
                       className="input py-2 text-sm"
@@ -281,34 +253,7 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
                   </div>
                 )}
 
-                {/* Aviso de entrada duplicada */}
-                <AnimatePresence>
-                  {pendingIncome && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
-                      className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-3"
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <AlertTriangle size={15} className="text-amber-500 shrink-0 mt-0.5" />
-                        <p className="text-xs font-bold text-amber-800 leading-relaxed">
-                          Já existe uma entrada com a mesma descrição, valor, data e tipo. Deseja salvar mesmo assim?
-                        </p>
-                      </div>
-                      <div className="flex gap-2">
-                        <button type="button" onClick={() => setPendingIncome(null)}
-                          className="flex-1 bg-white border border-slate-200 text-slate-600 py-2.5 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-50 transition-colors">
-                          Cancelar
-                        </button>
-                        <button type="button" onClick={() => pendingIncome && doSaveIncome(pendingIncome)}
-                          className="flex-1 bg-amber-500 text-white py-2.5 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-amber-600 transition-colors">
-                          Salvar mesmo assim
-                        </button>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
-                {!pendingIncome && (
+                {avisos.length > 0 ? <ConfirmarAvisos avisos={avisos} onVoltar={() => setAvisos([])} onSalvar={() => doSaveIncome(montar())} /> : (
                   <div className="flex gap-3 pt-2">
                     <button type="button" onClick={onClose}
                       className="flex-1 bg-slate-100 text-slate-600 py-4 rounded-2xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 transition-colors">

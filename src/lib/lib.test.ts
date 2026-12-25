@@ -6,7 +6,7 @@ import { findRecurringDuplicates, gerarParcelas } from "./utils";
 import { contasEmAberto, ocorrenciasPrevistas, ordenarPorUrgencia, recolherParcelas, valorMensal } from "./vencimentos";
 import { montarAviso } from "./avisos";
 import { entradasPrevistas, resumoEntradas } from "./entradas";
-import { interpretarFala, interpretarRecibo, lerBoleto, numerosPorExtenso, type Contexto } from "./interpretar";
+import { interpretarFala, interpretarRecibo, lerBoleto, marcarDuvidas, numerosPorExtenso, sugerirCategoria, type Contexto } from "./interpretar";
 
 const HOJE = "2026-12-22"; // terça-feira
 const desp = (p: Partial<Expense>): Expense => ({
@@ -73,7 +73,7 @@ const ctx: Contexto = {
   categories: ["Alimentação", "Transporte", "Lazer", "Moradia"].map((name, i) => ({ id: String(i + 1), name, color: "#000" })),
   responsibles: [{ id: "r1", name: "Ana" }, { id: "r2", name: "Beto Souza" }],
 };
-const resumo = (t: string) => interpretarFala(t, ctx).map(r => [r.description, r.value, r.due_date, r.paid, r.category_id]);
+const resumo = (t: string) => interpretarFala(t, ctx).map(r => [r.description, r.value, r.due_date, r.paid, r.category_id || r.sugestao]);
 
 test("números por extenso", () => {
   for (const [a, b] of [["cinquenta e dois reais", "52 reais"], ["vinte e nove e noventa", "29,90"],
@@ -84,7 +84,7 @@ test("fala: casos do dia a dia", () => {
   assert.deepEqual(resumo("gastei cinquenta e dois reais e noventa no mercado ontem"), [["Mercado", 52.9, "2026-12-21", 1, "1"]]);
   assert.deepEqual(resumo("Conta de luz R$ 180,35 vence dia 10"), [["Conta de luz", 180.35, "2027-01-10", 0, "4"]]);
   assert.deepEqual(resumo("mercado 50 reais e farmácia 30 reais"),
-    [["Mercado", 50, HOJE, 1, "1"], ["Farmácia", 30, HOJE, 1, "3"]]);
+    [["Mercado", 50, HOJE, 1, "1"], ["Farmácia", 30, HOJE, 1, undefined]]);
   assert.deepEqual(resumo("mercado 50 reais e 30 na farmácia").map(r => r[1]), [50, 30]);
   assert.deepEqual(resumo("comprei pão e leite 20 reais"), [["Pão e leite", 20, HOJE, 1, "1"]]);
   assert.deepEqual(resumo("Uber 25"), [["Uber", 25, HOJE, 1, "2"]]);
@@ -103,13 +103,13 @@ test("fala: parcelas, repetição, pagamento e responsável", () => {
 });
 test("comprovante Pix, aviso de cartão, cupom e conta", () => {
   const pix = interpretarRecibo("Comprovante de transferência\n20 DEZ 2026 - 14:32:10\nValor\nR$ 1.250,00\nTipo de transferência\nPix\nDestino\nNome\nPADARIA PAO QUENTE LTDA\nCNPJ 12.345.678/0001-90\nInstituição NU PAGAMENTOS", ctx);
-  assert.deepEqual([pix.description, pix.value, pix.date, pix.paid, pix.category_id], ["Padaria Pao Quente", 1250, "2026-12-20", 1, "1"]);
+  assert.deepEqual([pix.description, pix.value, pix.date, pix.paid, pix.sugestao], ["Padaria Pao Quente", 1250, "2026-12-20", 1, "1"]);
   const sms = interpretarRecibo("Nubank: Compra aprovada no valor de R$ 52,90 em POSTO SHELL no dia 21/12/2026", ctx);
-  assert.deepEqual([sms.description, sms.value, sms.date, sms.category_id], ["Posto Shell", 52.9, "2026-12-21", "2"]);
+  assert.deepEqual([sms.description, sms.value, sms.date, sms.sugestao], ["Posto Shell", 52.9, "2026-12-21", "2"]);
   const cupom = interpretarRecibo("SUPERMERCADO BOM PRECO\nCNPJ: 12.345.678/0001-90\nCUPOM FISCAL ELETRONICO\n1 ARROZ 5KG 25,90\n2 LEITE 1L 6,10\nSUBTOTAL 32,00\nDESCONTO 2,00\nTOTAL R$ 30,00\nDINHEIRO 50,00\nTROCO 20,00\n19/12/2026 10:11", ctx);
   assert.deepEqual([cupom.description, cupom.value, cupom.date, cupom.paid], ["Supermercado Bom Preco", 30, "2026-12-19", 1]);
   const luz = interpretarRecibo("ENEL DISTRIBUICAO\nReferência 12/2026\nVencimento\n05/01/2027\nTotal a pagar\nR$ 214,77", ctx);
-  assert.deepEqual([luz.value, luz.due_date, luz.paid, luz.category_id], [214.77, "2027-01-05", 0, "4"]);
+  assert.deepEqual([luz.value, luz.due_date, luz.paid, luz.sugestao], [214.77, "2027-01-05", 0, "4"]);
 });
 test("linha digitável do boleto: valor, vencimento e dígito verificador", () => {
   const l = "00190.50095 40144.816069 06809.350314 3 37370000000100";
@@ -131,7 +131,7 @@ test("entrada só vira saldo na data; recorrente futura fica prevista", () => {
 test("entrada por fala e por comprovante", () => {
   const c: Contexto = { ...ctx, entrada: true, expenses: [],
     categories: ["Salário", "Aluguel SM", "PPR"].map((name, i) => ({ id: String(i + 1), name, color: "#000" })) };
-  const ler = (t: string) => interpretarFala(t, c).map(r => [r.description, r.value, r.due_date, r.category_id, r.repetir]);
+  const ler = (t: string) => interpretarFala(t, c).map(r => [r.description, r.value, r.due_date, r.sugestao, r.repetir]);
   assert.deepEqual(ler("recebi 900 reais de aluguel dia 10"), [["Aluguel", 900, "2026-12-10", "2", ""]]);
   assert.deepEqual(ler("salário cinco mil reais todo dia 5"), [["Salário", 5000, "2027-01-05", "1", "monthly-1"]]);
   assert.deepEqual(ler("vou receber PPR de 3 mil reais dia 15 de janeiro"), [["PPR", 3000, "2027-01-15", "3", ""]]);
@@ -175,4 +175,30 @@ test("nota comprida e torta: valor da linha vizinha não vira o total", () => {
 test("data do cupom: nome da loja e CNPJ não viram data; mês por extenso vale", () => {
   assert.equal(interpretarRecibo("CNPJ:12 087 219/002-14 Nova Estrela S.A\n21/12/26 20:11\nTOTAL R$ 10,00", ctx).date, "2026-12-21");
   assert.equal(interpretarRecibo("Comprovante\n20 de dezembro de 2026\nValor R$ 10,00", ctx).date, "2026-12-20");
+});
+
+test("categoria nunca vem escolhida sozinha; responsável diz de onde veio", () => {
+  const [m] = interpretarFala("mercado 50 reais", ctx);
+  assert.deepEqual([m.category_id, m.sugestao, m.responsible_id, m.responsavelDe, m.semData], ["", "1", "r1", "aparelho", true]);
+  const [d] = interpretarFala("ingresso 50 reais ontem para o Beto categoria lazer", ctx);
+  assert.deepEqual([d.category_id, d.sugestao, d.responsible_id, d.responsavelDe, d.semData], ["3", undefined, "r2", "citado", false]);
+  const [s] = interpretarFala("negócio 50 reais", { ...ctx, deviceUser: "" });
+  assert.deepEqual([s.category_id, s.sugestao, s.responsible_id, s.responsavelDe], ["", undefined, "", undefined]);
+  assert.equal(sugerirCategoria("Uber", ctx), "2");
+  assert.equal(sugerirCategoria("Fa", ctx), undefined);
+});
+test("dúvida da escuta marca o campo em que caiu, e sempre o valor", () => {
+  const t = "mercado cinquenta reais", i = interpretarFala(t, ctx), c = (d: Set<string> | "tudo") => marcarDuvidas(i, t, d)[0].conferir;
+  assert.deepEqual(c(new Set()), []);
+  assert.deepEqual(c(new Set(["Mercado"])), ["descricao", "valor"]);
+  assert.deepEqual(c(new Set(["cinquenta"])), ["valor"]);
+  assert.deepEqual(c(new Set(["farmácia"])), []); // não está no texto final
+  assert.deepEqual(c("tudo"), ["descricao", "valor"]);
+  const f = "sofá mil reais em dez vezes vence dia cinco";
+  assert.deepEqual(marcarDuvidas(interpretarFala(f, ctx), f, new Set(["dez"]))[0].conferir, ["valor", "data", "parcelas"]);
+});
+test("foto: data e parcelas sem certeza pedem conferência", () => {
+  assert.deepEqual(interpretarRecibo("MERCEARIA DO ZE\nCNPJ 1\nTOTAL R$ 10,00", ctx).conferir, ["data"]);
+  assert.deepEqual(interpretarRecibo([{ texto: "MERCEARIA DO ZE" }, { texto: "CNPJ 1" }, { texto: "21/12/2026", confianca: 0.6 }, { texto: "TOTAL R$ 10,00" }], ctx).conferir, ["data"]);
+  assert.deepEqual(interpretarRecibo("MERCEARIA DO ZE\nCNPJ 1\n21/12/2026\nTOTAL R$ 90,00\n3 parcelas", ctx).conferir, ["parcelas"]);
 });

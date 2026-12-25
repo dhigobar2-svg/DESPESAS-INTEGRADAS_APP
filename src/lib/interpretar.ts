@@ -5,6 +5,8 @@ import type { Category, Expense, Responsible } from "../types";
 import { recurringDueDate, somarMeses } from "./utils";
 import { diasEntre, somarDias } from "./vencimentos";
 
+export type Duvida = "valor" | "descricao" | "data" | "parcelas";
+
 export interface Rascunho {
   description: string;
   /** Valor da compra inteira, ou de cada parcela quando `valorEhTotal` é false. */
@@ -12,15 +14,23 @@ export interface Rascunho {
   date: string;
   due_date: string;
   paid: number;
+  /** Só vem preenchida quando a pessoa DISSE a categoria. */
   category_id: string;
+  /** Palpite de categoria: a tela mostra, e só vale depois de um toque. */
+  sugestao?: string;
+  /** Vazio quando ninguém foi citado e o aparelho não tem dono. */
   responsible_id: string;
+  /** De onde veio o responsável, para a tela contar. */
+  responsavelDe?: "citado" | "aparelho";
   parcelas: number;
   valorEhTotal: boolean;
   /** "monthly-1", "weekly-1"… no formato do formulário; vazio = não repete. */
   repetir: string;
   notes?: string;
   /** Campos lidos sem certeza: a tela pede para conferir. */
-  conferir?: ("valor" | "descricao" | "categoria")[];
+  conferir?: Duvida[];
+  /** A data não apareceu na fala ou na imagem: usamos a de hoje. */
+  semData?: boolean;
 }
 
 export interface Contexto {
@@ -214,16 +224,9 @@ function parecida(desc: string, expenses: Expense[]): Expense | undefined {
   return nota >= 0.5 ? melhor : undefined;
 }
 
-function maisUsado(expenses: Expense[], campo: "category_id" | "responsible_id", validos: Set<string>): string | undefined {
-  const n = new Map<string, number>();
-  for (const e of expenses) if (validos.has(e[campo])) n.set(e[campo], (n.get(e[campo]) ?? 0) + 1);
-  return [...n].sort((a, b) => b[1] - a[1])[0]?.[0];
-}
-
 function palpites(desc: string, textoTodo: string, ctx: Contexto) {
   const anterior = parecida(desc, ctx.expenses);
   const cats  = new Set(ctx.categories.map(c => c.id));
-  const resps = new Set(ctx.responsibles.map(r => r.id));
   const n = normal(`${desc} ${textoTodo}`);
 
   const citada = ctx.categories.find(c => normal(textoTodo).includes(`categoria ${normal(c.name)}`));
@@ -244,25 +247,43 @@ function palpites(desc: string, textoTodo: string, ctx: Contexto) {
     }
     return undefined;
   };
-  const outros = ctx.categories.find(c => /outr|divers|geral/.test(normal(c.name)));
-
-  const sabida = citada?.id
-    ?? (anterior && cats.has(anterior.category_id) ? anterior.category_id : undefined)
-    ?? porPista();
-
+  const anteriorVale = anterior && cats.has(anterior.category_id) ? anterior.category_id : undefined;
+  const dono = ctx.responsibles.find(r => ctx.deviceUser && r.name === ctx.deviceUser)?.id;
   return {
-    // Categoria no chute distorce os gráficos calada: a tela pede confirmação.
-    categoriaCerta: !!sabida || !ctx.categories.length,
-    category_id: sabida
-      ?? outros?.id
-      ?? maisUsado(ctx.expenses, "category_id", cats)
-      ?? ctx.categories[0]?.id ?? "",
-    // Quem está com o aparelho na mão é o palpite mais provável.
-    responsible_id: ctx.responsibles.find(r => ctx.deviceUser && r.name === ctx.deviceUser)?.id
-      ?? (anterior && resps.has(anterior.responsible_id) ? anterior.responsible_id : undefined)
-      ?? maisUsado(ctx.expenses, "responsible_id", resps)
-      ?? ctx.responsibles[0]?.id ?? "",
+    category_id: citada?.id ?? "",
+    sugestao: citada ? undefined : anteriorVale ?? porPista(),
+    // Quem está com o aparelho na mão. Sem dono, a pessoa escolhe: chutar pelo
+    // histórico lançava no nome de outro sem ninguém perceber.
+    responsible_id: dono ?? "",
+    responsavelDe: dono ? "aparelho" as const : undefined,
   };
+}
+
+/** Categoria (ou tipo de entrada) provável para uma descrição digitada. */
+export const sugerirCategoria = (descricao: string, ctx: Omit<Contexto, "hoje" | "deviceUser" | "responsibles">): string | undefined =>
+  descricao.trim().length < 3 ? undefined
+    : palpites(descricao, descricao, { ...ctx, hoje: "", deviceUser: "", responsibles: [] }).sugestao;
+
+/**
+ * Marca o que a escuta não ouviu com clareza. `duvidas`: palavras incertas, ou
+ * "tudo" quando o reconhecedor só dá uma nota para a frase inteira.
+ */
+export function marcarDuvidas(itens: Rascunho[], texto: string, duvidas: Set<string> | "tudo"): Rascunho[] {
+  const ditas = new Set(normal(texto).match(/[\p{L}\d]+/gu) ?? []);
+  const incertas = duvidas === "tudo" ? null : [...duvidas].map(normal).filter(p => ditas.has(p));
+  const numero = !incertas || incertas.some(p => p in NUM || /^(?:mil|reais|real|centavos|\d+)$/.test(p));
+  return itens.map(i => {
+    const nome = i.description && (!incertas || (normal(i.description).match(/[\p{L}\d]+/gu) ?? []).some(p => incertas.includes(p)));
+    // Qualquer palavra incerta pede conferência do valor: medido em 168 frases, só
+    // olhar os números avisava 15 de 31 valores errados; assim, avisa 28.
+    const novas: Duvida[] = [
+      ...(nome ? ["descricao" as const] : []),
+      ...(i.value !== undefined && (!incertas || incertas.length) ? ["valor" as const] : []),
+      ...(numero && !i.semData ? ["data" as const] : []),
+      ...(numero && i.parcelas > 1 ? ["parcelas" as const] : []),
+    ];
+    return novas.length ? { ...i, conferir: [...new Set([...(i.conferir ?? []), ...novas])] } : i;
+  });
 }
 
 const maiuscula = (s: string) => s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -372,10 +393,8 @@ function interpretarTrecho(original: string, ctx: Contexto): Rascunho {
     due_date: due,
     // Sem sinal de conta a pagar e sem data futura, narrar é registrar um gasto.
     paid: ehConta || due > ctx.hoje || parcelas > 1 ? 0 : 1,
-    category_id: g.category_id,
-    responsible_id: resp ?? g.responsible_id,
-    parcelas, valorEhTotal, repetir, notes,
-    conferir: g.categoriaCerta ? [] : ["categoria"],
+    ...g, ...(resp ? { responsible_id: resp, responsavelDe: "citado" as const } : {}),
+    parcelas, valorEhTotal, repetir, notes, conferir: [], semData: !data,
   };
 }
 
@@ -621,10 +640,12 @@ export function interpretarRecibo(lido: string | LinhaLida[], ctx: Contexto): Ra
   // ── Datas ──
   // "20 de dezembro" → "20 de dez": assim "14 Nova Estrela" não vira 14 de novembro.
   const semMes = (n: string) => n.replace(new RegExp(`\\b(${MESES.join("|")})\\b`, "g"), m => m.slice(0, 3));
-  let due = boleto?.due_date, data: string | undefined;
+  let due = boleto?.due_date, data: string | undefined, duvidaData = false;
+  const incerta = (i: number) => (fonte[i]?.confianca ?? 1) < 0.8;
   for (let i = 0; i < ns.length; i++) {
     if (!due && /\bvenc/.test(ns[i])) {
       due = (acharData(ns[i], ctx.hoje, true) ?? acharData(ns[i + 1] ?? "", ctx.hoje, true))?.data;
+      if (due) duvidaData = incerta(i) || incerta(i + 1);
     }
     if (!data && !/\bvenc/.test(ns[i])) {
       const d = /\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\b\d{1,2} (?:de )?(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)(?![a-z])/.exec(semMes(ns[i]));
@@ -634,11 +655,12 @@ export function interpretarRecibo(lido: string | LinhaLida[], ctx: Contexto): Ra
         const ano = /^ ?(?:\w+)?\.? ?(?:de )?(20\d{2})/.exec(semMes(ns[i]).slice(d.index + d[0].length))?.[1];
         const achada = acharData(ano ? `${abrev} ${ano}` : abrev, ctx.hoje, false)?.data;
         // OCR troca dígitos: data absurda é pior que nenhuma.
-        if (achada && achada <= ctx.hoje && achada > somarDias(ctx.hoje, -730)) data = achada;
+        if (achada && achada <= ctx.hoje && achada > somarDias(ctx.hoje, -730)) { data = achada; if (!due) duvidaData = incerta(i); }
       }
     }
   }
   if (due && (due < somarDias(ctx.hoje, -730) || due > somarDias(ctx.hoje, 730))) due = undefined;
+  const semData = aPagar ? !due : !data;
 
   // ── Descrição ──
   let description = "";
@@ -676,14 +698,14 @@ export function interpretarRecibo(lido: string | LinhaLida[], ctx: Contexto): Ra
   description = comoJaLancada(titulo(semRazao(description)).slice(0, 60), ctx.expenses);
 
   // Parcelas: só com sinal claro. "2 x 6,00" num item é quantidade, não parcela.
-  let parcelas = 1;
+  let parcelas = 1, duvidaParcela = false;
   for (const n of ns) {
     const m = /\b(\d{1,2}) ?[x×]\b(?: ?(?:de )?(?:r ?[$s] ?)?(\d+,\d{2}))?/.exec(n)
       ?? /\b(\d{1,2}) (?:parcelas|vezes)\b(?: de (?:r ?[$s] ?)?(\d+,\d{2}))?/.exec(n);
     const q = m ? Number(m[1]) : 0;
     if (q < 2 || q > 24) continue;
     const bate = !!m![2] && !!value && Math.abs(q * paraNumero(m![2]) - value) < q * 0.02 + 0.01;
-    if (bate || /parcel|sem juros|vezes/.test(n)) { parcelas = q; break; }
+    if (bate || /parcel|sem juros|vezes/.test(n)) { parcelas = q; duvidaParcela = !bate; break; }
   }
 
   const itens = ctx.entrada ? [] : itensDoCupom(linhas, ns);
@@ -693,8 +715,8 @@ export function interpretarRecibo(lido: string | LinhaLida[], ctx: Contexto): Ra
   ].filter(Boolean).join(" · ").slice(0, 300) || undefined;
   const g = palpites(description, `${itens.join(" ")} ${tudo}`, ctx);
   const conferir: Rascunho["conferir"] = [
-    ...(g.categoriaCerta ? [] : ["categoria" as const]),
     ...(duvidaNome && description ? ["descricao" as const] : []), ...(duvidaValor && value ? ["valor" as const] : []),
+    ...(semData && fonte.length || duvidaData ? ["data" as const] : []), ...(duvidaParcela ? ["parcelas" as const] : []),
   ];
 
   const vencimento = due ?? data ?? ctx.hoje;
@@ -703,7 +725,6 @@ export function interpretarRecibo(lido: string | LinhaLida[], ctx: Contexto): Ra
     date: data ?? ctx.hoje,
     due_date: aPagar ? vencimento : data ?? ctx.hoje,
     paid: aPagar || parcelas > 1 ? 0 : 1,
-    category_id: g.category_id, responsible_id: g.responsible_id,
-    parcelas, valorEhTotal: true, repetir: "", notes, conferir,
+    ...g, parcelas, valorEhTotal: true, repetir: "", notes, conferir, semData,
   };
 }

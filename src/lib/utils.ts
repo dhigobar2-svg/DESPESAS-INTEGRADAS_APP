@@ -341,6 +341,24 @@ export function parseCurrency(raw: string): number | undefined {
   return Math.round(n * 100) / 100;
 }
 
+/**
+ * Máscara de moeda enquanto se digita: "1234,5" → "1.234,5". Só pontua: quem
+ * digita 50 continua escrevendo cinquenta reais, e não cinquenta centavos.
+ * `antes` é o texto que estava no campo, para distinguir digitar de colar.
+ */
+export function mascararMoeda(texto: string, antes: string): string {
+  let s = texto.replace(/[^\d.,]/g, "");
+  if (s.length - antes.length > 1 && !s.includes(",")) {           // colado ou preenchido
+    const v = parseCurrency(s);
+    s = v === undefined ? "" : /\.\d{1,2}$/.test(s) ? formatCurrency(v) : String(v).replace(".", ",");
+  }
+  // Ponto recém-digitado no fim vale como vírgula: há teclado sem ela.
+  if (s.endsWith(".") && s.length > antes.length && !antes.includes(",")) s = `${s.slice(0, -1)},`;
+  const [inteiro, ...resto] = s.replace(/\./g, "").split(",");
+  const milhar = inteiro.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+$)/g, ".");
+  return resto.length ? `${milhar || "0"},${resto.join("").slice(0, 2)}` : milhar;
+}
+
 /** Compresses an image data URL to reduce storage size. */
 export function compressImage(dataUrl: string, maxDim = 300, quality = 0.75): Promise<string> {
   return new Promise((resolve) => {

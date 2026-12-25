@@ -102,10 +102,14 @@ test("decodificador prefere o que se diz numa despesa", () => {
     return p;
   };
   const lex = montarLexico(["casa", "tinta"], ["Zuleica"]);
-  const diz = (s: string) => decodificar(ouvir(s), simbolos, lex);
+  const diz = (s: string) => decodificar(ouvir(s), simbolos, lex).texto;
   assert.equal(diz(" noventa e nove e novent[oa]"), "noventa e nove e noventa");
   assert.equal(diz(" farm[ea]cia trinta reais"), "farmácia trinta reais");
   assert.equal(diz(" ber dezoito reais"), "uber dezoito reais");
   assert.equal(diz(" [sz]uleica cem reais"), "zuleica cem reais");
   assert.equal(diz(" xyz dez reais"), "xyz dez reais"); // desconhecida continua possível
+  const duvida = (s: string) => decodificar(ouvir(s), simbolos, lex).duvidas;
+  assert.deepEqual(duvida(" mercado dez reais"), []);
+  assert.deepEqual(duvida(" xyz dez reais"), ["xyz"]);
+  assert.deepEqual(duvida(" mercado [od][no]ze reais"), ["onze"]); // onze ou doze?
 });

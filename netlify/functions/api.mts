@@ -11,7 +11,7 @@ import { getStore } from "@netlify/blobs";
 import { STORE_BACKUPS } from "./backup-diario.mts";
 import { SCHEMA } from "../database/schema.mjs";
 import { rotaPush } from "../../src/server/push.ts";
-import { COLUNAS as ALLOWED_COLUMNS, marcarVivas, montarBackup, rotaDados, type Banco } from "../../src/server/dados.ts";
+import { COLUNAS as ALLOWED_COLUMNS, conferirLinhas, marcarVivas, montarBackup, rotaDados, type Recusada, type Banco } from "../../src/server/dados.ts";
 import { repoPostgres } from "../../src/server/push-postgres.ts";
 
 // Interface mínima de `pg` que usamos. Declarada aqui (em vez de importar os
@@ -192,15 +192,17 @@ async function postSync(p: DbPool, req: Request) {
     // Ids recusados por já existir versão mais nova no servidor.
     const conflicts: { table: string; id: string }[] = [];
     // Categorias e responsáveis primeiro: despesas apontam para eles.
+    const recusadas: Recusada[] = [];
+    const q = async (sql: string, params?: unknown[]) => (await client.query(sql, params)).rows;
     for (const key of ["categories", "responsibles", "expenses", "budgets", "recurring",
                        "incomes", "incomeTypes", "recurringIncomes", "recurringSkips", "notes"]) {
-      const items = body[key];
-      if (Array.isArray(items) && items.length) {
+      if (Array.isArray(body[key]) && body[key].length) {
         const table = TABLE_FOR_PAYLOAD[key];
+        const { boas: items, recusadas: nao } = await conferirLinhas(q, table, body[key]);
+        recusadas.push(...nao);
         const recusados = await syncItems(client, table, items);
         for (const id of recusados) conflicts.push({ table, id });
-        await marcarVivas(async (sql, params) => (await client.query(sql, params)).rows, table,
-          items.map((i: { id: string }) => i.id).filter((id) => !recusados.includes(id)));
+        await marcarVivas(q, table, items.map((i) => String(i.id)).filter((id) => !recusados.includes(id)));
       }
     }
 
@@ -219,7 +221,7 @@ async function postSync(p: DbPool, req: Request) {
     }
 
     await client.query("COMMIT");
-    return json({ success: true, conflicts });
+    return json({ success: true, conflicts, recusadas });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("Sync error:", err);

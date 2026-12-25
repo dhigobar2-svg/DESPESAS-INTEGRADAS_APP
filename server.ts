@@ -6,7 +6,7 @@ import Database from "better-sqlite3";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createHash, timingSafeEqual } from "crypto";
-import { COLUNAS as ALLOWED_COLUMNS, marcarVivas, montarBackup, rotaDados, type Banco, type Q } from "./src/server/dados.ts";
+import { COLUNAS as ALLOWED_COLUMNS, conferirLinhas, marcarVivas, montarBackup, rotaDados, type Recusada, type Banco, type Q } from "./src/server/dados.ts";
 import { enviarAvisos, hojeEmBrasilia, horaEmBrasilia, rotaPush, type RepoPush } from "./src/server/push.ts";
 import { mkdirSync, writeFileSync, readdirSync, readFileSync, unlinkSync } from "fs";
 
@@ -540,30 +540,32 @@ async function startServer() {
   });
 
   // POST /api/sync — validated upsert of all client state
-  app.post("/api/sync", (req, res) => {
+  app.post("/api/sync", async (req, res) => {
     const { expenses, categories, responsibles, profile, budgets, recurring, incomes, incomeTypes, recurringIncomes, recurringSkips, notes } = req.body;
     try {
       // Ids recusados por já existir uma versão mais nova no servidor — o
       // cliente descarta a cópia local e recarrega, em vez de insistir.
       const conflitos: { table: string; id: string }[] = [];
-      const aplicar = (tabela: string, itens: unknown[] | undefined) => {
-        if (!itens?.length) return;
+      const recusadas: Recusada[] = [];
+      const aplicar = async (tabela: string, enviados: unknown) => {
+        if (!Array.isArray(enviados) || !enviados.length) return;
+        const { boas: itens, recusadas: nao } = await conferirLinhas(banco.q, tabela, enviados);
+        recusadas.push(...nao);
         const recusados = syncItems(tabela, itens);
         for (const id of recusados) conflitos.push({ table: tabela, id });
-        marcarVivas(banco.q, tabela, itens.map(i => (i as { id: string }).id).filter(id => !recusados.includes(id)))
-          .catch(err => console.error("Lixeira:", err));
+        await marcarVivas(banco.q, tabela, itens.map(i => String(i.id)).filter(id => !recusados.includes(id)));
       };
 
-      aplicar("categories",         categories);
-      aplicar("responsibles",       responsibles);
-      aplicar("expenses",           expenses);
-      aplicar("budgets",            budgets);
-      aplicar("recurring_expenses", recurring);
-      aplicar("incomes",            incomes);
-      aplicar("income_types",       incomeTypes);
-      aplicar("recurring_incomes",  recurringIncomes);
-      aplicar("recurring_skips",    recurringSkips);
-      aplicar("notes",              notes);
+      await aplicar("categories",         categories);
+      await aplicar("responsibles",       responsibles);
+      await aplicar("expenses",           expenses);
+      await aplicar("budgets",            budgets);
+      await aplicar("recurring_expenses", recurring);
+      await aplicar("incomes",            incomes);
+      await aplicar("income_types",       incomeTypes);
+      await aplicar("recurring_incomes",  recurringIncomes);
+      await aplicar("recurring_skips",    recurringSkips);
+      await aplicar("notes",              notes);
 
       if (profile && typeof profile === "object") {
         const p = profile as Record<string, unknown>;
@@ -580,7 +582,7 @@ async function startServer() {
       }
 
       io.emit("data_updated");
-      res.json({ success: true, conflicts: conflitos });
+      res.json({ success: true, conflicts: conflitos, recusadas });
     } catch (err) {
       console.error("Sync error:", err);
       res.status(500).json({ error: "Erro ao sincronizar dados." });

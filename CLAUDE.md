@@ -44,12 +44,14 @@ belongs in *both* `server.ts` and `netlify/functions/api.mts`.
 │   │   ├── FilterBar.tsx      # Shared filter controls
 │   │   ├── Explicacao.tsx     # "Entenda" button + sheet for every indicator
 │   │   ├── EstadoDados.tsx    # Loading skeletons, load failure, offline/slow banner
+│   │   ├── Campos.tsx         # Form fields: errors, person/category pickers, warnings
 │   │   ├── ConfirmarEnvio.tsx # Mandatory preview before PDF/CSV/WhatsApp
 │   │   ├── ConfirmModal.tsx   # Confirm dialog (tone: "danger" | "primary")
 │   │   └── Toast.tsx          # Toast notifications
 │   └── lib/
 │       ├── indicadores.ts # Every indicator: calculation + explanation (pure, tested)
 │       ├── exportar.ts    # Period label, file names, CSV, WhatsApp text (pure, tested)
+│       ├── validar.ts     # Entry rules shared by forms and both backends (pure, tested)
 │       ├── menu.ts        # The fixed list of screens (menu, titles, history)
 │       ├── instalar.ts    # Browser install prompt ("Baixar o app" in Settings)
 │       └── utils.ts       # cn(), generateId(), formatCurrency(), recurringDueDate(),
@@ -281,7 +283,7 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
    stamps, so an edit carries the moment it was made even if it sits in the
    offline queue for days. `/api/sync` refuses a row whose `updated_at` is
    **older** than the stored one and returns the refused ids in
-   `{ success: true, conflicts: [{ table, id }] }`; ties are accepted so
+   `{ success: true, conflicts: [{ table, id }], recusadas }`; ties are accepted so
    re-sending the queue stays idempotent. The client counts them, refetches and
    toasts. Rows with no stamp on either side keep the old last-write-wins path,
    so an older client (or legacy row) is never blocked. `recurring_skips` is
@@ -374,7 +376,11 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
   `materializar` + `lancarDespesas` and skipped with `pularOcorrencia`, in batch too.
 - **Quick entry** (`LancamentoRapido.tsx`): voice or photo/screenshot → text → draft in
   `lib/interpretar.ts` (pure, tested) → the user always confirms before saving. Fields the
-  parser is unsure of go in `conferir` and the form asks for a check; never guess silently.
+  parser is unsure of go in `conferir`: the field turns amber and saving stays blocked until
+  it is edited or "Está certo" is tapped. Never guess silently, never save without the final tap.
+  Voice doubts come from `decodificar` (`duvidas`, margin `EMPATE`) or the browser's
+  `confidence`, through `marcarDuvidas`. Margin and rule were measured together: re-measure
+  before changing either.
 - **Voice on iPhone is our own** (`lib/escuta.ts` + `lib/voz.worker.ts`): iOS 27 speech
   recognition works only the first time and then opens the mic but receives silence, with no
   error (WebKit 326069). So on iOS never call `SpeechRecognition`: we record with
@@ -440,6 +446,23 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
   mode** (`serverReachable === false`) with a header banner.
 - App-level rejections (JSON `{error}`) put the row back and toast; missing-backend
   responses switch to local-only.
+
+### Validação dos lançamentos
+
+- `src/lib/validar.ts` (puro, testado) é a única fonte das regras: formulários usam
+  `errosDoFormulario`, `avisosDoFormulario` e `provavelDuplicada`; os dois backends usam
+  `conferirLinhas` (`src/server/dados.ts`), que chama `errosDaLinha`.
+- `/api/sync` recusa só a linha inválida e grava o resto: `recusadas: [{ table, id, nome,
+  motivos }]`. O cliente avisa e busca os dados de novo. Dado antigo incompleto continua
+  editável: um problema que já estava na linha gravada não é motivo de recusa.
+- Linha que aponta para categoria ou responsável excluído em outro aparelho segue a
+  transferência, ou traz o cadastro de volta; nunca derruba o lote.
+- Peças visuais em `src/components/Campos.tsx` (erro ao lado do campo, `ResumoErros`,
+  `EscolhaResponsavel`, `EscolhaCategoria`, `ConfirmarAvisos`). **Erro** impede salvar;
+  **aviso** (duplicada, vencimento antes da compra, repetição no passado) pede confirmação.
+- Categoria nunca vem escolhida: `sugerirCategoria` só vira botão. O responsável do aparelho
+  vem marcado, sempre com o texto dizendo que foi sugerido (`responsavelDe`).
+- Dinheiro digitado passa por `mascararMoeda` (`CurrencyInput`).
 
 ### Lixeira, transferência e backup
 

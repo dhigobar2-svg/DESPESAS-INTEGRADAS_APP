@@ -170,6 +170,48 @@ for (const [nome, chamar, pronto] of [["Postgres", noPostgres, Promise.resolve()
     for (let i = 0; i < 6; i++) await chamar("POST", "/restaurar", { backup, modo: "juntar" });
     assert.equal((await chamar("GET", "/copias")).corpo.copias.length, 5);
   });
+
+  test(`${nome}: sync recusa o inválido, grava o resto e respeita dado antigo`, async () => {
+    const ok = desp("valida", { value: 20 });
+    const r = await chamar("POST", "/sync", { expenses: [ok, desp("zero", { value: 0 }), desp("semcat", { category_id: "" }),
+      desp("semresp", { responsible_id: null }), desp("dataruim", { due_date: "2026-02-31" }), desp("semnome", { description: " " }),
+      desp("parc", { installment_id: "g", installment_no: 5, installment_total: 3 })],
+      incomes: [{ id: "ruim", description: "x", value: -1, date: HOJE, type: "salario" }, { id: "boa", description: "x", value: 1, date: HOJE, type: "salario" }],
+      recurring: [{ id: "recruim", category_id: "1", responsible_id: "r1", description: "x", value: 5, day_of_month: 40, active: 1, frequency: "daily", interval_n: 1 }] });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.corpo.recusadas.map((x: Corpo) => x.id).sort(), ["dataruim", "parc", "recruim", "ruim", "semcat", "semnome", "semresp", "zero"]);
+    assert.equal(r.corpo.recusadas.find((x: Corpo) => x.id === "recruim").motivos.length, 2);
+    let d = await dados();
+    const tem = (id: string) => [...d.expenses, ...d.incomes, ...d.recurring].some((e: Corpo) => e.id === id);
+    assert.ok(tem("valida") && tem("boa"));
+    assert.ok(!["zero", "semcat", "semresp", "dataruim", "semnome", "parc", "ruim", "recruim"].some(tem));
+
+    // Dado de antes desta regra, incompleto: marcar como paga e desfazer uma exclusão seguem funcionando.
+    const { meta: _m, ...tudo } = d;
+    const antigas = { ...tudo, expenses: [...d.expenses, desp("legada", { category_id: null, responsible_id: null })],
+      recurring: [...d.recurring, { id: "RV", category_id: null, responsible_id: "r1", description: "Velha", value: 5, day_of_month: 3, active: 1 }] };
+    const voltou = await chamar("POST", "/restaurar", { modo: "substituir", por: "Ana", backup: { app: "despesas-integradas", version: 1, exported_at: new Date().toISOString(), ...antigas } });
+    assert.deepEqual([voltou.status, voltou.corpo.error], [200, undefined]);
+    const agora = () => new Date(Date.now() + 1000).toISOString();
+    const envia = async (e: Corpo) => (await chamar("POST", "/sync", { expenses: [e] })).corpo.recusadas.length;
+    assert.equal(await envia(desp("legada", { category_id: null, responsible_id: "", paid: 1, updated_at: agora() })), 0);
+    assert.equal(await envia(desp("legada", { category_id: null, responsible_id: null, value: 0, updated_at: agora() })), 1);
+    assert.equal(await envia(desp("rec_RV_2026-12", { category_id: null, recurring_id: "RV", description: "Velha" })), 0);
+    await excluir("expenses", "legada");
+    assert.equal(await envia(desp("legada", { category_id: null, responsible_id: null, updated_at: agora() })), 0);
+    d = await dados();
+    assert.equal(d.expenses.find((e: Corpo) => e.id === "legada").value, 10.5);
+  });
+
+  test(`${nome}: lançada sem internet em categoria que outro aparelho excluiu`, async () => {
+    await chamar("POST", "/sync", { categories: [{ id: "va", name: "Vai", color: "#111111" }, { id: "so", name: "Sozinha", color: "#111111" }], expenses: [desp("naVai", { category_id: "va" })] });
+    await excluir("categories", "va", { transferir_para: "1" });
+    await excluir("categories", "so");
+    const r = await chamar("POST", "/sync", { expenses: [desp("tarde1", { category_id: "va" }), desp("tarde2", { category_id: "so" })] });
+    assert.deepEqual([r.status, r.corpo.recusadas], [200, []]);
+    const d = await dados(), cat = (id: string) => d.expenses.find((e: Corpo) => e.id === id).category_id;
+    assert.deepEqual([cat("tarde1"), cat("tarde2")], ["1", "so"]); // segue a transferência; traz o cadastro de volta
+  });
 }
 
 test("Postgres: categoria padrão excluída não volta quando a função reinicia; prazo da lixeira vale", async () => {

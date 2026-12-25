@@ -8,7 +8,7 @@
 //     gente conversando. Aqui quem decide o fim é o TEXTO: parou de mudar e já
 //     dá para lançar, terminou, com ou sem barulho em volta.
 
-interface Resultado extends ArrayLike<{ transcript: string }> { isFinal?: boolean }
+interface Resultado extends ArrayLike<{ transcript: string; confidence?: number }> { isFinal?: boolean }
 export interface Reconhecedor {
   lang: string; interimResults: boolean; continuous: boolean; maxAlternatives: number;
   onstart:  (() => void) | null;
@@ -36,7 +36,8 @@ export interface OpcoesDitado {
   primeiraVez?: boolean;
   aoOuvir: (texto: string) => void;
   /** Chamado uma única vez. O microfone já foi solto. */
-  aoTerminar: (texto: string, motivo: MotivoFim) => void;
+  /** `certeza` (0 a 1): a menor nota dada pelo reconhecedor; 1 quando ele não informa. */
+  aoTerminar: (texto: string, motivo: MotivoFim, certeza?: number) => void;
 }
 
 /** Tempos em ms. */
@@ -67,6 +68,7 @@ export function ditar({ Classe, inicial = "", basta, primeiraVez, aoOuvir, aoTer
   let firme = inicial.trim();      // o que as sessões anteriores já confirmaram
   let sessao = "";                 // o que a sessão atual ouviu até agora
   let atual: Reconhecedor | undefined;
+  let certeza = 1;
   let fim = false, encerrando = false, falhas = 0, houveFala = false;
   let relogio: ReturnType<typeof setTimeout> | undefined;
   const limite = setTimeout(() => terminar("parado"), PRAZOS.total);
@@ -80,7 +82,7 @@ export function ditar({ Classe, inicial = "", basta, primeiraVez, aoOuvir, aoTer
     clearTimeout(relogio); clearTimeout(limite);
     atual = undefined;
     void soltar();
-    aoTerminar(texto(), motivo);
+    aoTerminar(texto(), motivo, certeza);
   }
 
   /** Guarda o que foi ouvido e continua com um reconhecedor novo. */
@@ -113,6 +115,8 @@ export function ditar({ Classe, inicial = "", basta, primeiraVez, aoOuvir, aoTer
     r.onstart = () => { if (atual === r && !houveFala) vigiar(); };
     r.onresult = e => {
       if (atual !== r || fim) return;
+      // Resultado provisório traz nota baixa ou zero: só o final conta.
+      for (const x of Array.from(e.results)) if (x.isFinal && x[0]?.confidence) certeza = Math.min(certeza, x[0].confidence);
       const partes = Array.from(e.results).map(x => Array.from(x).map(a => a.transcript.trim()));
       let novo = partes.map(p => p[0] ?? "").join(" ").replace(/\s+/g, " ").trim();
       // Com barulho, a 1ª hipótese pode perder o valor que outra manteve.

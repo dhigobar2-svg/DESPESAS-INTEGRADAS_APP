@@ -32,16 +32,16 @@ self.onmessage = (e: MessageEvent<Pedido>) => {
     try {
       const m = await carregar();
       if (casa || !lexico) lexico = montarLexico(m.lingua, casa);
-      let texto = "";
+      let fala = { texto: "", duvidas: [] as string[] };
       if (pcm?.length) {
         const { dados, quadros } = espectro(para16k(pcm, taxa));
         const r = await m.s.run({
           audio_signal: new ort.Tensor("float32", dados, [1, 80, quadros]),
           length: new ort.Tensor("int64", BigInt64Array.of(BigInt(quadros)), [1]),
         });
-        texto = decodificar(r[m.s.outputNames[0]].data as Float32Array, m.simbolos, lexico);
+        fala = decodificar(r[m.s.outputNames[0]].data as Float32Array, m.simbolos, lexico);
       }
-      manda({ id, texto });
+      manda({ id, ...fala });
     } catch (err) { manda({ id, erro: String(err) }); }
   });
 };

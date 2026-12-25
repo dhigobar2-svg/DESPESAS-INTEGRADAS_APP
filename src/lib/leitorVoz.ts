@@ -2,6 +2,8 @@
 // é enviado nem guardado.
 let worker: Worker | undefined, ultimo = 0, carregado = false, casaAtual: string[] | undefined;
 let folga: ReturnType<typeof setTimeout> | undefined;
+/** Palavras do que foi ouvido por último que ficaram em dúvida. */
+export const duvidasDaVoz = new Set<string>();
 const espera = new Map<number, { ok: (t: string) => void; erro: (e: Error) => void }>();
 let aoBaixar: ((p: number) => void) | undefined;
 
@@ -20,7 +22,12 @@ function pedir(m: { pcm?: Float32Array; taxa?: number }): Promise<string> {
       if (data.baixando !== undefined) { aoBaixar?.(data.baixando); return; }
       const e = espera.get(data.id);
       espera.delete(data.id);
-      if (data.erro) e?.erro(new Error(data.erro)); else { carregado = true; e?.ok(data.texto); }
+      if (data.erro) e?.erro(new Error(data.erro)); else {
+        carregado = true;
+        // A fala é relida enquanto cresce: a leitura mais nova decide.
+        for (const w of String(data.texto).split(" ")) if (data.duvidas.includes(w)) duvidasDaVoz.add(w); else duvidasDaVoz.delete(w);
+        e?.ok(data.texto);
+      }
     };
     worker.onerror = ev => derrubar(ev.message || "leitor de voz não abriu");
   }

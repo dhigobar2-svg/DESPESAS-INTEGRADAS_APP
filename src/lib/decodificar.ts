@@ -93,8 +93,14 @@ interface Hip {
 const soma = (a: number, b: number) => a === -Infinity ? b : b === -Infinity ? a :
   a > b ? a + Math.log1p(Math.exp(b - a)) : b + Math.log1p(Math.exp(a - b));
 
-/** `logp`: quadros × símbolos (o último símbolo é o branco). `▁` abre palavra. */
-export function decodificar(logp: Float32Array, simbolos: string[], lex: Lexico): string {
+/** Outra leitura a menos disto da vencedora (em log) quase empatou. */
+const EMPATE = 2.5; // medido em 168 frases, junto da regra do valor em `marcarDuvidas`
+
+/**
+ * `logp`: quadros × símbolos (o último símbolo é o branco). `▁` abre palavra.
+ * `duvidas`: palavras que ele não conhece ou que quase viraram outra.
+ */
+export function decodificar(logp: Float32Array, simbolos: string[], lex: Lexico): { texto: string; duvidas: string[] } {
   const V = simbolos.length, B = V - 1, T = Math.floor(logp.length / V);
   const letras = simbolos.map(s => normal(s));
 
@@ -133,7 +139,14 @@ export function decodificar(logp: Float32Array, simbolos: string[], lex: Lexico)
     }
     feixe = new Map([...novo].sort((a, b) => nota(b[1]) - nota(a[1])).slice(0, FEIXE));
   }
-  const [fim] = [...feixe.values()].map(fechar).sort((a, b) => nota(b) - nota(a));
-  return fim?.palavras.join(" ") ?? "";
+  const [fim, ...outras] = [...feixe.values()].map(fechar).sort((a, b) => nota(b) - nota(a));
+  if (!fim) return { texto: "", duvidas: [] };
+  const conhece = (w: string) => { let no: No | undefined = lex.raiz; for (const c of normal(w)) no = no?.filhos.get(c); return !!no?.palavra; };
+  const duvidas = new Set(fim.palavras.filter(w => !conhece(w)));
+  for (const o of outras) {
+    if (nota(fim) - nota(o) > EMPATE) break;
+    for (const w of fim.palavras) if (!o.palavras.includes(w)) duvidas.add(w);
+  }
+  return { texto: fim.palavras.join(" "), duvidas: [...duvidas] };
 }
 const nota = (h: Hip) => soma(h.pb, h.pn) - h.custo;

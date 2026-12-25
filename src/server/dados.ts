@@ -3,6 +3,7 @@
 // entregam um `Banco`; o SQL daqui funciona nos dois ($1, $2… nos parâmetros).
 import { CHAVES, LISTAS, validarBackup, type Backup, type Linha, type Modo } from "../lib/backup.ts";
 import { USOS } from "../lib/lixeira.ts";
+import { errosDaLinha } from "../lib/validar.ts";
 
 export type Q = (sql: string, params?: unknown[]) => Promise<Linha[]>;
 export interface Banco {
@@ -145,32 +146,80 @@ async function listarLixeira(banco: Banco): Promise<Resposta> {
   }) } };
 }
 
+const existe = async (q: Q, t: string, x: unknown) => (await q(`SELECT id FROM ${t} WHERE id = $1`, [x])).length > 0;
+
+/** Acerta `linha` quando o cadastro que ela usa não existe mais. false = não há como. */
+async function refazerVinculos(q: Q, tabela: string, linha: Linha, por: string | null, avisos: string[]): Promise<boolean> {
+  // O cadastro que este item usava pode ter saído depois dele: segue a
+  // transferência feita, traz o cadastro de volta ou, sem nenhum dos dois, fica sem.
+  for (const [cadastro, { refs, oQue }] of Object.entries(USOS)) {
+    const col = refs.find(r => r.tabela === tabela)?.col;
+    if (!col || !linha[col] || await existe(q, cadastro, linha[col])) continue;
+    const [c] = await q("SELECT * FROM lixeira WHERE id = $1", [chaveLixeira(cadastro, String(linha[col]))]);
+    const para = c?.vinculos ? (JSON.parse(String(c.vinculos)) as { destino: string }).destino : null;
+    if (para && await existe(q, cadastro, para)) linha[col] = para;
+    else if (!(await restaurarItem(q, cadastro, String(linha[col]), por, avisos))) {
+      if (tabela === "budgets") { avisos.push("A categoria desse orçamento não existe mais."); return false; }
+      if (col === "type") continue; // tipo de entrada não é chave estrangeira
+      linha[col] = null;
+      avisos.push(`"${linha.description ?? "Item"}" ficou sem ${oQue}, porque o cadastro não existe mais.`);
+    }
+  }
+  return true;
+}
+
+// ─── Conferência antes de gravar ──────────────────────────────────────────────
+
+export interface Recusada { table: string; id: string; nome: string; motivos: string[] }
+
+/**
+ * Separa o que o sync pode gravar. Uma linha inválida não derruba as outras.
+ * Dado antigo incompleto continua editável: só conta o problema que está
+ * ENTRANDO, não o que já estava guardado (na linha, na lixeira ou na recorrência).
+ */
+export async function conferirLinhas(q: Q, tabela: string, itens: Linha[]): Promise<{ boas: Linha[]; recusadas: Recusada[] }> {
+  const usa = Object.entries(USOS).flatMap(([cadastro, { refs }]) => refs.filter(r => r.tabela === tabela).map(r => ({ cadastro, col: r.col })));
+  if (!usa.length || !itens.length) return { boas: itens, recusadas: [] };
+  const ids = async (t: string) => new Set((await q(`SELECT id FROM ${t}`)).map(l => String(l.id)));
+  const cats = await ids("categories"), resps = await ids("responsibles");
+  const regras = { temCategorias: cats.size > 0, temResponsaveis: resps.size > 0 };
+  const boas: Linha[] = [], recusadas: Recusada[] = [];
+  for (const item of itens) {
+    const recusar = (motivos: string[]) => recusadas.push({ table: tabela, id: String(item.id), nome: String(item.description ?? "").slice(0, 60), motivos });
+    let erros = errosDaLinha(tabela, item, regras);
+    if (Object.keys(erros).length) {
+      const bases = await q(`SELECT * FROM ${tabela} WHERE id = $1`, [item.id]);
+      const [lixo] = await q("SELECT dados FROM lixeira WHERE id = $1", [chaveLixeira(tabela, String(item.id))]);
+      if (lixo) bases.push(JSON.parse(String(lixo.dados)));
+      const modelo = item.recurring_id ?? item.recurring_income_id;
+      if (modelo) bases.push(...await q(`SELECT * FROM recurring_${tabela} WHERE id = $1`, [modelo]));
+      const mesmo = (c: string) => bases.some(b => c in b && String(b[c] ?? "") === String(item[c] ?? ""));
+      erros = Object.fromEntries(Object.entries(erros).filter(([c]) => !mesmo(c)));
+    }
+    const motivos = Object.values(erros);
+    if (motivos.length) { recusar(motivos); continue; }
+    // Lançado sem internet num cadastro que outro aparelho excluiu enquanto isso.
+    let linha = item;
+    if (usa.some(({ cadastro, col }) => col !== "type" && linha[col] && !(cadastro === "categories" ? cats : resps).has(String(linha[col])))) {
+      linha = { ...item };
+      if (!(await refazerVinculos(q, tabela, linha, null, []))) { recusar(["A categoria não existe mais."]); continue; }
+    }
+    boas.push(linha);
+  }
+  return { boas, recusadas };
+}
+
 async function restaurarItem(q: Q, tabela: string, id: string, por: string | null, avisos: string[]): Promise<boolean> {
   const [reg] = await q("SELECT * FROM lixeira WHERE id = $1 AND restaurado_em IS NULL", [chaveLixeira(tabela, id)]);
   if (!reg) return false;
   const linha = JSON.parse(String(reg.dados)) as Linha;
-  const existe = async (t: string, x: unknown) => (await q(`SELECT id FROM ${t} WHERE id = $1`, [x])).length > 0;
 
-  if (!(await existe(tabela, id))) {
+  if (!(await existe(q, tabela, id))) {
     if (tabela === "budgets" && (await q("SELECT id FROM budgets WHERE category_id = $1 AND month = $2", [linha.category_id, linha.month])).length) {
       avisos.push("Já existe um orçamento para essa categoria e mês. O atual foi mantido.");
       return false;
     }
-    // O cadastro que este item usava pode ter saído depois dele: segue a
-    // transferência feita, traz o cadastro de volta ou, sem nenhum dos dois, fica sem.
-    for (const [cadastro, { refs, oQue }] of Object.entries(USOS)) {
-      const col = refs.find(r => r.tabela === tabela)?.col;
-      if (!col || !linha[col] || await existe(cadastro, linha[col])) continue;
-      const [c] = await q("SELECT * FROM lixeira WHERE id = $1", [chaveLixeira(cadastro, String(linha[col]))]);
-      const para = c?.vinculos ? (JSON.parse(String(c.vinculos)) as { destino: string }).destino : null;
-      if (para && await existe(cadastro, para)) linha[col] = para;
-      else if (!(await restaurarItem(q, cadastro, String(linha[col]), por, avisos))) {
-        if (tabela === "budgets") { avisos.push("A categoria desse orçamento não existe mais."); return false; }
-        if (col === "type") continue; // tipo de entrada não é chave estrangeira
-        linha[col] = null;
-        avisos.push(`"${linha.description ?? "Item"}" voltou sem ${oQue}, porque o cadastro não existe mais.`);
-      }
-    }
+    if (!(await refazerVinculos(q, tabela, linha, por, avisos))) return false;
     await gravar(q, tabela, [linha]);
     if (reg.vinculos) {
       const { destino, ids } = JSON.parse(String(reg.vinculos)) as { destino: string; ids: Record<string, string[]> };

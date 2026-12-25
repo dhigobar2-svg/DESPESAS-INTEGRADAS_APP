@@ -383,6 +383,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const flushInFlight  = useRef(false);
   const conflitosRef   = useRef(0);
+  const recusouRef     = useRef(false);
   const flushTimer     = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushPendingRef = useRef<() => Promise<boolean>>(async () => true);
 
@@ -414,6 +415,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
           if (Array.isArray(conflitos) && conflitos.length) {
             conflitosRef.current += conflitos.length;
           }
+          // O servidor confere de novo cada lançamento. O recusado não foi salvo:
+          // a pessoa fica sabendo qual e por quê, e a lista volta a ser a real.
+          const recusadas = (body as { recusadas?: { nome: string; motivos: string[] }[] }).recusadas;
+          if (Array.isArray(recusadas) && recusadas.length) {
+            for (const x of recusadas.slice(0, 3)) addToast("error", `"${x.nome || "Lançamento sem descrição"}" não foi salvo. ${x.motivos.join(" ")}`);
+            recusouRef.current = true;
+          }
           return "ok";
         }
       } catch { /* HTML/vazio: não existe backend nesta URL */ }
@@ -433,6 +441,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // não some em silêncio, o usuário sabe que a tela mudou por causa disso.
   const avisarConflitos = useCallback(() => {
     const n = conflitosRef.current;
+    if (recusouRef.current) { recusouRef.current = false; fetchDataRef.current(); }
     if (!n) return;
     conflitosRef.current = 0;
     fetchDataRef.current();
