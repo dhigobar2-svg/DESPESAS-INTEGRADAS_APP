@@ -12,6 +12,8 @@ import { contasEmAberto, diasEntre, materializar, somarDias, type Conta } from "
 import { soma, type Explicacao } from "../lib/indicadores";
 import BotaoExplicar from "./Explicacao";
 import { Expense } from "../types";
+import BotaoIcone from "./BotaoIcone";
+import FaixaRolavel from "./FaixaRolavel";
 import ExpenseModal from "./ExpenseModal";
 import { NA_LIXEIRA } from "../lib/lixeira";
 import ConfirmModal from "./ConfirmModal";
@@ -93,6 +95,7 @@ export default function FutureExpenses({ filter }: Props) {
     const resp      = responsibles.find(r => r.id === e.responsible_id);
     const dueDate   = parseISO(e.due_date);
     const daysUntil = diasEntre(todayStr, e.due_date);
+    const nome      = e.description || "despesa sem descrição";
     const daysLate  = Math.abs(daysUntil);
 
     // Future urgency
@@ -103,26 +106,28 @@ export default function FutureExpenses({ filter }: Props) {
       <div
         key={e.id}
         className={cn(
-          "flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition-colors",
+          "px-4 py-4 hover:bg-slate-50 transition-colors",
           e.isVirtual && "bg-violet-50/40",
           isOverdueSection && "bg-red-50/30",
         )}
       >
+        <div className="flex items-start gap-3">
         {/* Date badge */}
         <div className={cn(
           "w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white shrink-0",
-          isOverdueSection ? "bg-red-600" : isUrgent ? "bg-red-500" : isWarning ? "bg-amber-500" : "bg-slate-400",
+          isOverdueSection ? "bg-red-600" : isUrgent ? "bg-red-500" : isWarning ? "bg-amber-500" : "bg-slate-600",
         )}>
           <span className="text-base font-black leading-none">{dueDate.getDate()}</span>
-          <span className="text-[11px] opacity-80 font-bold">
+          <span className="text-[11px] font-bold">
             {format(dueDate, "MMM", { locale: ptBR })}
           </span>
         </div>
 
-        {/* Info */}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5">
-            <p className="text-sm font-bold text-slate-900 truncate">{e.description}</p>
+        {/* Valor grande em tela estreita desce de linha, em vez de espremer o nome. */}
+        <div className="flex-1 min-w-0 flex flex-wrap gap-x-3">
+        <div className="flex-1 min-w-[7.5rem]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <p className="min-w-0 text-sm font-bold text-slate-900 break-words">{nome}</p>
             {!!e.installment_total && e.installment_total > 1 && (
               <span className="shrink-0 text-[10px] font-bold text-indigo-600 bg-indigo-100 px-1.5 py-0.5 rounded-full">
                 {e.installment_no}/{e.installment_total}
@@ -142,7 +147,7 @@ export default function FutureExpenses({ filter }: Props) {
             </p>
           </div>
           {!e.isVirtual && e.notes && (
-            <p className="text-[11px] text-slate-400 italic mt-0.5 flex items-center gap-1">
+            <p className="text-[11px] text-slate-600 italic mt-0.5 flex items-center gap-1">
               <StickyNote size={10} />
               {e.notes}
             </p>
@@ -170,53 +175,43 @@ export default function FutureExpenses({ filter }: Props) {
           )}
         </div>
 
-        {/* Value + actions */}
-        <div className="flex flex-col items-end gap-1.5 shrink-0">
-          <p className="text-sm font-black text-slate-900">{reais(e.value)}</p>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => {
-                if (e.isVirtual) {
-                  // A linha prevista já traz o id determinístico da ocorrência.
-                  lancarDespesas([materializar(e, { paid: 1 })], [], "Pagamento registrado!");
-                } else {
-                  togglePaid(e.id);
-                }
-              }}
-              title="Marcar como pago"
-              className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
-            >
-              <CheckCircle2 size={15} />
-            </button>
-            <button
-              onClick={() => {
-                if (e.isVirtual) {
-                  setVirtualDefaults({
-                    id: e.id,
-                    category_id: e.category_id,
-                    description: e.description,
-                    due_date: e.due_date,
-                    value: e.value,
-                    responsible_id: e.responsible_id,
-                    recurring_id: e.recurring_id,
-                  });
-                } else {
-                  setEditingExp(e);
-                }
-              }}
-              className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-              title="Editar"
-            >
-              <Edit2 size={15} />
-            </button>
-            <button
-              onClick={() => e.isVirtual ? setVirtualConfirm(e) : setConfirmId(e.id)}
-              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-              title={e.isVirtual ? "Ignorar esta" : "Excluir"}
-            >
-              <Trash2 size={15} />
-            </button>
-          </div>
+        <p className="ml-auto text-sm font-black text-slate-900 shrink-0">{reais(e.value)}</p>
+        </div>
+        </div>
+
+        {/* Ações numa linha própria: ao lado do valor, os alvos de 44 px não
+            deixariam espaço para o nome da despesa. */}
+        <div className="flex items-center gap-3 mt-3">
+          <button aria-label={`Marcar pago: ${nome}`}
+            onClick={() => {
+              if (e.isVirtual) {
+                // A linha prevista já traz o id determinístico da ocorrência.
+                lancarDespesas([materializar(e, { paid: 1 })], [], "Pagamento registrado!");
+              } else {
+                togglePaid(e.id);
+              }
+            }}
+            className="px-4 rounded-full text-xs font-bold flex items-center gap-1.5 bg-slate-100 text-slate-700 hover:bg-emerald-50 transition-colors">
+            <CheckCircle2 size={15} /> Marcar pago
+          </button>
+          <span className="flex-1" />
+          <BotaoIcone rotulo={`Editar ${nome}`} icone={Edit2} onClick={() => {
+            if (e.isVirtual) {
+              setVirtualDefaults({
+                id: e.id,
+                category_id: e.category_id,
+                description: e.description,
+                due_date: e.due_date,
+                value: e.value,
+                responsible_id: e.responsible_id,
+                recurring_id: e.recurring_id,
+              });
+            } else {
+              setEditingExp(e);
+            }
+          }} />
+          <BotaoIcone rotulo={`${e.isVirtual ? "Ignorar esta" : "Excluir"}: ${nome}`} icone={Trash2} tom="perigo"
+            onClick={() => e.isVirtual ? setVirtualConfirm(e) : setConfirmId(e.id)} />
         </div>
       </div>
     );
@@ -230,15 +225,15 @@ export default function FutureExpenses({ filter }: Props) {
     >
       {/* Filtro sempre visível: antes ele vinha da tela inicial e não havia como
           sair dele aqui dentro. */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+      <FaixaRolavel rotulo="Filtrar vencimentos">
         {FILTROS.map(f => (
           <button key={f.id} onClick={() => setFiltro(f.id)} aria-pressed={filtro === f.id}
-            className={cn("shrink-0 px-3.5 py-2 rounded-full text-xs font-bold border transition-colors",
+            className={cn("shrink-0 px-4 rounded-full text-xs font-bold border transition-colors",
               filtro === f.id ? "bg-violet-600 text-white border-violet-600" : "bg-white text-slate-600 border-slate-200")}>
             {f.rotulo}
           </button>
         ))}
-      </div>
+      </FaixaRolavel>
 
       {/* Summary cards */}
       <div className="grid grid-cols-2 gap-3">
@@ -267,7 +262,7 @@ export default function FutureExpenses({ filter }: Props) {
           <p className="text-slate-500 font-bold text-sm">
             {filtro !== "tudo" ? "Nenhuma despesa neste filtro." : "Nenhuma despesa pendente!"}
           </p>
-          <p className="text-slate-400 text-xs mt-1">
+          <p className="text-slate-600 text-xs mt-1">
             {filtro !== "tudo" ? "Escolha outro filtro acima." : "Você está em dia com tudo."}
           </p>
         </div>

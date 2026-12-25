@@ -10,6 +10,7 @@ import {
 import { useData } from "../context/DataContext";
 import { generateId, cn, formatCurrency, parseCurrency } from "../lib/utils";
 import { Category, Responsible, Budget, IncomeType } from "../types";
+import BotaoIcone from "./BotaoIcone";
 import ConfirmModal from "./ConfirmModal";
 import BackupConfig from "./BackupConfig";
 import Lixeira from "./Lixeira";
@@ -215,26 +216,26 @@ export default function Settings() {
       {/* O título da tela vive no cabeçalho verde do App */}
 
       {/* ── Profile ───────────────────────────────────────────────────────────── */}
-      <section className="card p-6">
+      <section className="card p-4 sm:p-6">
         <h3 className="section-title"><User size={16} /> Meu Perfil</h3>
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-5">
           <div className="relative shrink-0">
             <div className="w-20 h-20 rounded-full bg-slate-100 flex items-center justify-center overflow-hidden border-2 border-slate-200">
               {profile.photo
                 ? <img src={profile.photo} alt="Perfil" className="w-full h-full object-cover" />
-                : <User size={32} className="text-slate-300" />}
+                : <User size={32} className="text-slate-500" />}
             </div>
-            <label className="absolute bottom-0 right-0 bg-emerald-600 text-white p-1.5 rounded-full shadow-lg cursor-pointer hover:bg-emerald-700">
-              <Camera size={12} />
-              <input ref={profilePhotoRef} type="file" accept="image/*" className="hidden" onChange={handleProfilePhoto} />
+            <label className="absolute bottom-0 right-0 bg-emerald-600 text-white w-11 h-11 -mb-2 -mr-3 flex items-center justify-center rounded-full border-4 border-white cursor-pointer hover:bg-emerald-700">
+              <Camera size={16} />
+              <input ref={profilePhotoRef} type="file" accept="image/*" className="sr-only" aria-label="Trocar a foto do perfil" onChange={handleProfilePhoto} />
             </label>
           </div>
-          <div className="flex-1 flex gap-2">
+          <div className="flex-1 min-w-0 flex flex-wrap gap-2">
             <input
               type="text" value={profileName}
               onChange={e => setProfileName(e.target.value)}
               className="input flex-1"
-              placeholder="Seu nome"
+              placeholder="Seu nome" aria-label="Seu nome"
             />
             <button
               onClick={() => saveProfile({ ...profile, name: profileName })}
@@ -251,7 +252,7 @@ export default function Settings() {
       {/* ── Baixar o app ──────────────────────────────────────────────────────── */}
       {/* Só quando dá para instalar de verdade; some quando já está instalado. */}
       {(instalacao === "disponivel" || instalacao === "manual-ios") && (
-        <section className="card p-6">
+        <section className="card p-4 sm:p-6">
           <h3 className="section-title"><Smartphone size={16} /> Baixar o app</h3>
           {instalacao === "disponivel" ? (
             <div className="flex items-center justify-between gap-4">
@@ -265,7 +266,7 @@ export default function Settings() {
       )}
 
       {/* ── Quem usa este aparelho ────────────────────────────────────────────── */}
-      <section className="card p-6">
+      <section className="card p-4 sm:p-6">
         <h3 className="section-title"><UserCheck size={16} /> Quem usa este aparelho</h3>
         <p className="text-sm text-slate-500 mb-4">
           Cada lançamento passa a registrar quem fez. Fica guardado só neste
@@ -273,6 +274,7 @@ export default function Settings() {
           outra. É a mesma pergunta feita na primeira abertura do app.
         </p>
         <select
+          aria-label="Quem usa este aparelho"
           value={deviceUser}
           onChange={e => setDeviceUser(e.target.value)}
           className="input"
@@ -290,7 +292,7 @@ export default function Settings() {
       {/* ── Segurança ─────────────────────────────────────────────────────────── */}
       {/* Só aparece quando o acesso está protegido por senha. */}
       {authEnabled && (
-        <section className="card p-6">
+        <section className="card p-4 sm:p-6">
           <h3 className="section-title"><Lock size={16} /> Segurança</h3>
           <div className="flex items-center justify-between gap-4">
             <p className="text-sm text-slate-500">
@@ -309,39 +311,29 @@ export default function Settings() {
       <Lixeira />
 
       {/* ── Categories ────────────────────────────────────────────────────────── */}
-      <section className="card p-6">
+      <section className="card p-4 sm:p-6">
         <h3 className="section-title"><Tag size={16} /> Categorias</h3>
         <div className="space-y-2 mb-5">
           {categories.map(cat => (
-            <div key={cat.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
+            <div key={cat.id} className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 bg-slate-50 rounded-xl border border-slate-100">
               {editingCatId === cat.id ? (
-                <div className="flex items-center gap-2 flex-1">
+                <div className="flex flex-wrap items-center gap-2 flex-1">
                   <input type="color" value={editCatColor} onChange={e => setEditCatColor(e.target.value)}
-                    className="w-8 h-8 p-0.5 rounded-lg border border-slate-200 cursor-pointer" />
+                    aria-label="Cor" className="w-11 h-11 p-1 rounded-lg border border-slate-200 cursor-pointer" />
                   <input type="text" value={editCatName} onChange={e => setEditCatName(e.target.value)}
-                    className="input flex-1 py-1.5 text-sm" autoFocus />
-                  <button onClick={saveEditCat} className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg">
-                    <Check size={16} />
-                  </button>
-                  <button onClick={() => setEditingCatId(null)} className="p-1.5 text-slate-400 hover:bg-slate-100 rounded-lg">
-                    <X size={16} />
-                  </button>
+                    aria-label="Nome" className="input flex-1 min-w-[9rem] py-1.5 text-sm" autoFocus />
+                  <BotaoIcone rotulo="Salvar" icone={Check} tom="certo" onClick={saveEditCat} className="ml-auto" />
+                  <BotaoIcone rotulo="Cancelar" icone={X} onClick={() => setEditingCatId(null)} />
                 </div>
               ) : (
                 <>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <div className="w-4 h-4 rounded-full shrink-0" style={{ backgroundColor: cat.color }} />
-                    <span className="text-sm font-bold">{cat.name}</span>
+                    <span className="min-w-0 text-sm font-bold break-words">{cat.name}</span>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <button onClick={() => startEditCat(cat)}
-                      className="p-1.5 text-slate-400 hover:text-blue-600 transition-colors">
-                      <Edit2 size={14} />
-                    </button>
-                    <button aria-label={`Excluir ${cat.name}`} onClick={() => setCadastroAlvo({ tabela: "categories", id: cat.id, nome: cat.name })}
-                      className="p-1.5 text-slate-400 hover:text-red-600 transition-colors">
-                      <Trash2 size={14} />
-                    </button>
+                  <div className="flex items-center gap-2">
+                    <BotaoIcone rotulo={`Editar ${cat.name}`} icone={Edit2} onClick={() => startEditCat(cat)} />
+                    <BotaoIcone rotulo={`Excluir ${cat.name}`} icone={Trash2} tom="perigo" onClick={() => setCadastroAlvo({ tabela: "categories", id: cat.id, nome: cat.name })} />
                   </div>
                 </>
               )}
@@ -352,34 +344,28 @@ export default function Settings() {
       </section>
 
       {/* ── Responsibles ──────────────────────────────────────────────────────── */}
-      <section className="card p-6">
+      <section className="card p-4 sm:p-6">
         <h3 className="section-title"><Users size={16} /> Responsáveis</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-5">
           {responsibles.map(resp => (
-            <div key={resp.id} className="flex items-center justify-between gap-2 p-3 bg-slate-50 rounded-xl border border-slate-100">
+            <div key={resp.id} className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 bg-slate-50 rounded-xl border border-slate-100">
               {editandoRespId === resp.id ? (
                 // Editar troca nome e foto no mesmo lugar: mudar a foto não deve
                 // obrigar a excluir e recadastrar o responsável.
-                <div className="flex items-center gap-2 flex-1 min-w-0">
-                  <label className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer ring-2 ring-emerald-400"
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                  <label className="w-11 h-11 rounded-full bg-slate-200 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer ring-2 ring-emerald-400"
                     title="Trocar a foto">
                     {editRespFoto
                       ? <img src={editRespFoto} className="w-full h-full object-cover" alt="Foto do responsável" />
                       : <Camera size={14} className="text-slate-500" />}
-                    <input type="file" accept="image/*" className="hidden"
+                    <input type="file" accept="image/*" className="sr-only"
                       aria-label="Trocar a foto do responsável" onChange={trocarFotoResp} />
                   </label>
                   <input type="text" value={editRespNome} onChange={e => setEditRespNome(e.target.value)}
                     aria-label="Nome do responsável em edição"
-                    className="input flex-1 py-1.5 text-sm min-w-0" autoFocus />
-                  <button onClick={salvarEdicaoResp} title="Salvar"
-                    className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg shrink-0">
-                    <Check size={16} />
-                  </button>
-                  <button onClick={() => setEditandoRespId(null)} title="Cancelar"
-                    className="p-1.5 text-slate-400 hover:bg-slate-100 rounded-lg shrink-0">
-                    <X size={16} />
-                  </button>
+                    className="input flex-1 min-w-[9rem] py-1.5 text-sm" autoFocus />
+                  <BotaoIcone rotulo="Salvar" icone={Check} tom="certo" onClick={salvarEdicaoResp} className="ml-auto" />
+                  <BotaoIcone rotulo="Cancelar" icone={X} onClick={() => setEditandoRespId(null)} />
                 </div>
               ) : (
                 <>
@@ -387,20 +373,13 @@ export default function Settings() {
                     <div className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center overflow-hidden shrink-0">
                       {resp.photo
                         ? <img src={resp.photo} className="w-full h-full object-cover" alt={resp.name} />
-                        : <User size={16} className="text-slate-400" />}
+                        : <User size={16} className="text-slate-600" />}
                     </div>
-                    <span className="text-sm font-bold truncate">{resp.name}</span>
+                    <span className="min-w-0 text-sm font-bold break-words">{resp.name}</span>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button onClick={() => iniciarEdicaoResp(resp)} title="Editar nome e foto"
-                      className="p-1.5 text-slate-400 hover:text-blue-600 transition-colors">
-                      <Edit2 size={14} />
-                    </button>
-                    <button aria-label={`Excluir ${resp.name}`} onClick={() => setCadastroAlvo({ tabela: "responsibles", id: resp.id, nome: resp.name })}
-                      title="Excluir"
-                      className="p-1.5 text-slate-400 hover:text-red-600 transition-colors">
-                      <Trash2 size={14} />
-                    </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <BotaoIcone rotulo={`Editar ${resp.name}`} icone={Edit2} onClick={() => iniciarEdicaoResp(resp)} />
+                    <BotaoIcone rotulo={`Excluir ${resp.name}`} icone={Trash2} tom="perigo" onClick={() => setCadastroAlvo({ tabela: "responsibles", id: resp.id, nome: resp.name })} />
                   </div>
                 </>
               )}
@@ -411,12 +390,12 @@ export default function Settings() {
       </section>
 
       {/* ── Budgets ───────────────────────────────────────────────────────────── */}
-      <section className="card p-6">
+      <section className="card p-4 sm:p-6">
         <h3 className="section-title"><DollarSign size={16} /> Orçamentos por Categoria</h3>
         <div className="mb-4">
-          <label className="label">Mês de referência</label>
+          <label className="label" htmlFor="orc-mes">Mês de referência</label>
           <div className="flex flex-col sm:flex-row gap-2">
-            <select value={budgetMonth} onChange={e => setBudgetMonth(e.target.value)} className="input py-2 text-sm flex-1">
+            <select id="orc-mes" value={budgetMonth} onChange={e => setBudgetMonth(e.target.value)} className="input py-2 text-sm flex-1">
               {monthOptions.map(m => (
                 <option key={m} value={m}>
                   {/* Data montada por número: `new Date("2026-08-01")` é lido
@@ -442,13 +421,13 @@ export default function Settings() {
             return (
               <div key={cat.id} className="flex items-center gap-3">
                 <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: cat.color }} />
-                <span className="text-sm font-bold flex-1 min-w-0 truncate">{cat.name}</span>
+                <span className="text-sm font-bold flex-1 min-w-0 break-words">{cat.name}</span>
                 <div className="w-32 shrink-0 relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400 font-bold">R$</span>
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-600 font-bold">R$</span>
                   {/* Texto + parseCurrency pelo mesmo motivo dos demais campos
                       de dinheiro: o type="number" descartava a vírgula. */}
                   <input
-                    type="text" inputMode="decimal" placeholder="Sem limite"
+                    type="text" inputMode="decimal" placeholder="Sem limite" aria-label={`Limite de ${cat.name}`}
                     defaultValue={existing ? formatCurrency(existing.limit_value) : ""}
                     key={`${cat.id}-${budgetMonth}-${existing?.limit_value ?? ""}`}
                     onBlur={e => {
@@ -462,10 +441,7 @@ export default function Settings() {
                   />
                 </div>
                 {existing && (
-                  <button aria-label={`Excluir o orçamento de ${cat.name}`} onClick={() => setOrcamentoAlvo({ id: existing.id, nome: cat.name })}
-                    className="p-1.5 text-slate-400 hover:text-red-600 transition-colors">
-                    <Trash2 size={14} />
-                  </button>
+                  <BotaoIcone rotulo={`Excluir o orçamento de ${cat.name}`} icone={Trash2} tom="perigo" onClick={() => setOrcamentoAlvo({ id: existing.id, nome: cat.name })} />
                 )}
               </div>
             );
@@ -474,46 +450,36 @@ export default function Settings() {
       </section>
 
       {/* ── Income Types ──────────────────────────────────────────────────────── */}
-      <section className="card p-6">
+      <section className="card p-4 sm:p-6">
         <h3 className="section-title"><TrendingUp size={16} /> Tipos de Entrada/Receita</h3>
         <div className="space-y-2 mb-5">
           {incomeTypes.map(it => (
-            <div key={it.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
+            <div key={it.id} className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 bg-slate-50 rounded-xl border border-slate-100">
               {editingItId === it.id ? (
-                <div className="flex items-center gap-2 flex-1">
+                <div className="flex flex-wrap items-center gap-2 flex-1">
                   <input type="color" value={editItColor} onChange={e => setEditItColor(e.target.value)}
-                    className="w-8 h-8 p-0.5 rounded-lg border border-slate-200 cursor-pointer" />
+                    aria-label="Cor" className="w-11 h-11 p-1 rounded-lg border border-slate-200 cursor-pointer" />
                   <input type="text" value={editItName} onChange={e => setEditItName(e.target.value)}
-                    className="input flex-1 py-1.5 text-sm" autoFocus />
-                  <button onClick={saveEditIt} className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg">
-                    <Check size={16} />
-                  </button>
-                  <button onClick={() => setEditingItId(null)} className="p-1.5 text-slate-400 hover:bg-slate-100 rounded-lg">
-                    <X size={16} />
-                  </button>
+                    aria-label="Nome" className="input flex-1 min-w-[9rem] py-1.5 text-sm" autoFocus />
+                  <BotaoIcone rotulo="Salvar" icone={Check} tom="certo" onClick={saveEditIt} className="ml-auto" />
+                  <BotaoIcone rotulo="Cancelar" icone={X} onClick={() => setEditingItId(null)} />
                 </div>
               ) : (
                 <>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <div className="w-4 h-4 rounded-full shrink-0" style={{ backgroundColor: it.color }} />
-                    <span className="text-sm font-bold">{it.name}</span>
+                    <span className="min-w-0 text-sm font-bold break-words">{it.name}</span>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <button onClick={() => startEditIt(it)}
-                      className="p-1.5 text-slate-400 hover:text-blue-600 transition-colors">
-                      <Edit2 size={14} />
-                    </button>
-                    <button aria-label={`Excluir ${it.name}`} onClick={() => setCadastroAlvo({ tabela: "income_types", id: it.id, nome: it.name })}
-                      className="p-1.5 text-slate-400 hover:text-red-600 transition-colors">
-                      <Trash2 size={14} />
-                    </button>
+                  <div className="flex items-center gap-2">
+                    <BotaoIcone rotulo={`Editar ${it.name}`} icone={Edit2} onClick={() => startEditIt(it)} />
+                    <BotaoIcone rotulo={`Excluir ${it.name}`} icone={Trash2} tom="perigo" onClick={() => setCadastroAlvo({ tabela: "income_types", id: it.id, nome: it.name })} />
                   </div>
                 </>
               )}
             </div>
           ))}
           {incomeTypes.length === 0 && (
-            <p className="text-sm text-slate-400 text-center py-3">Nenhum tipo cadastrado.</p>
+            <p className="text-sm text-slate-600 text-center py-3">Nenhum tipo cadastrado.</p>
           )}
         </div>
         <BotaoIncluir rotulo="Novo tipo de entrada" onClick={() => setCadastro("tipo")} />

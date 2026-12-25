@@ -8,6 +8,7 @@ import {
 } from "../lib/validar";
 import { sugerirCategoria } from "../lib/interpretar";
 import { Campo, ConfirmarAvisos, EscolhaCategoria, EscolhaResponsavel, idCampo, LegendaObrigatorio, listarErros, ResumoErros } from "./Campos";
+import { useJanela } from "../lib/janela";
 import { useData } from "../context/DataContext";
 import CurrencyInput from "./CurrencyInput";
 import {
@@ -39,6 +40,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
   const [isRecurring,     setIsRecurring]     = useState(false);
   const [freqEscolhida,   setFreqEscolhida]   = useState("monthly-1");
   const rotuloEscolhido = FREQUENCIAS.find(f => f.valor === freqEscolhida)?.rotulo ?? "todo mês";
+  const caixa = useJanela(open);
   const [avisos,  setAvisos]  = useState<string[]>([]);      // esperando um "sim" consciente
   const [form,    setForm]    = useState<Formulario>(VAZIO);
   const [notes,   setNotes]   = useState("");
@@ -215,7 +217,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
             initial={{ opacity: 0, scale: 0.9, y: 20 }}
             animate={{ opacity: 1, scale: 1,   y: 0  }}
             exit={{   opacity: 0, scale: 0.9,  y: 20 }}
-            role="dialog" aria-modal="true" aria-labelledby="desp-titulo"
+            ref={caixa} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="desp-titulo"
             className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-y-auto max-h-[90vh]"
           >
             <div className="p-6">
@@ -248,7 +250,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
                     grid assume a largura mínima do input de data e a dupla fica
                     mais larga que os demais campos. */}
                 <div>
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-4">
                     <Campo id={id("data")} rotulo="Data da compra" obrigatorio erro={visto.data}>
                       {a => <input {...a} type="date" name="date" className={cn("input", visto.data && "border-red-500")}
                         value={form.date} onChange={e => mudar({ date: e.target.value })} />}
@@ -292,7 +294,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
                     <div className="flex items-center justify-between gap-3">
                       <div>
                         <p className="text-sm font-bold text-slate-700">Compra parcelada</p>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
+                        <p className="text-[11px] text-slate-600 mt-0.5">
                           Gera uma despesa por mês, já com a numeração das parcelas.
                         </p>
                       </div>
@@ -330,7 +332,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
                             {parcelas}× de R$ {formatCurrency(
                               dividirParcelas(valorEhTotal ? valorForm : valorForm * parcelas, parcelas)[0],
                             )}
-                            <span className="text-slate-400 font-medium">
+                            <span className="text-slate-600 font-medium">
                               {"  ·  total R$ "}
                               {formatCurrency(valorEhTotal ? valorForm : valorForm * parcelas)}
                             </span>
@@ -342,12 +344,12 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
                 )}
 
                 {/* Pago */}
-                <div className="flex items-center gap-3 py-1">
+                <label className="flex items-center gap-3 min-h-11 text-sm font-bold text-slate-700 cursor-pointer">
                   <input type="checkbox" name="paid" id="paid"
                     checked={paid} onChange={e => setPaid(e.target.checked)}
                     className="w-5 h-5 rounded accent-emerald-600" />
-                  <label htmlFor="paid" className="text-sm font-bold text-slate-700">Já está pago?</label>
-                </div>
+                  Já está pago?
+                </label>
 
                 {/* Repetir todo mês — disponível ao criar e ao editar */}
                 {parcelas === 1 && !editing?.installment_id && <button
@@ -359,12 +361,12 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
                       : "border-slate-200 bg-slate-50 hover:border-slate-300"
                   }`}
                 >
-                  <RefreshCw size={18} className={isRecurring ? "text-orange-500" : "text-slate-400"} />
+                  <RefreshCw size={18} className={isRecurring ? "text-orange-500" : "text-slate-600"} />
                   <div className="flex-1">
                     <p className={`text-sm font-bold ${isRecurring ? "text-orange-700" : "text-slate-600"}`}>
                       Repetir automaticamente
                     </p>
-                    <p className={`text-[11px] mt-0.5 ${isRecurring ? "text-orange-500" : "text-slate-400"}`}>
+                    <p className={`text-[11px] mt-0.5 ${isRecurring ? "text-orange-500" : "text-slate-600"}`}>
                       {isRecurring
                         ? `Lançada automaticamente ${rotuloEscolhido.toLowerCase()}, no mesmo dia do vencimento. Desligue para parar.`
                         : editing && linkedTemplate

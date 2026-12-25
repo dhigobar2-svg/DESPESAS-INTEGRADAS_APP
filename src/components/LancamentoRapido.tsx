@@ -10,6 +10,7 @@ import { escutar } from "../lib/escuta";
 import { duvidasDaVoz, prepararVoz, transcrever } from "../lib/leitorVoz";
 import { interpretarFala, interpretarRecibo, marcarDuvidas, type Duvida, type Rascunho } from "../lib/interpretar";
 import { aquecer, lerFotos } from "../lib/leitorFoto";
+import { useJanela } from "../lib/janela";
 import { cn, formatCurrency, generateId, gerarParcelas } from "../lib/utils";
 import CurrencyInput from "./CurrencyInput";
 import { avisosDoFormulario, dataBR, errosDoFormulario, FREQUENCIAS, MAX_PARCELAS, partesFrequencia, provavelDuplicada, type Campo as NomeCampo } from "../lib/validar";
@@ -131,6 +132,7 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
   const [aviso,     setAviso]     = useState("");
   const [progresso, setProgresso] = useState(0);
   const [itens,     setItens]     = useState<Item[]>([]);
+  const caixa = useJanela(true);
   const [vez,       setVez]       = useState(0);   // tentativas de lançar
   const [baixando,  setBaixando]  = useState(false);
   const [ouvidos,   setOuvidos]   = useState<string[]>([]);
@@ -353,13 +355,13 @@ export default function LancamentoRapido({ entrada, onClose, destino = "despesa"
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-label="Lançamento rápido">
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm"
         onClick={fase === "revisao" ? undefined : onClose} />
-      <motion.div initial={{ y: 60, opacity: 0 }} animate={{ y: 0, opacity: 1 }}
+      <motion.div ref={caixa} tabIndex={-1} initial={{ y: 60, opacity: 0 }} animate={{ y: 0, opacity: 1 }}
         className="relative w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92vh] flex flex-col">
         <div className="flex items-center justify-between px-5 pt-5 pb-3">
           <h2 className="text-lg font-black tracking-tight">
             {fase === "revisao" ? "Confira e lance" : fase === "lendo" ? "Lendo a imagem…" : T.fale}
           </h2>
-          <button onClick={onClose} aria-label="Fechar" className="p-3 -mr-2 text-slate-500 hover:text-slate-700"><X size={20} /></button>
+          <button onClick={onClose} aria-label="Fechar" className="w-11 h-11 -mr-2 shrink-0 flex items-center justify-center text-slate-500 hover:text-slate-700"><X size={20} /></button>
         </div>
 
         <div className="px-5 pb-4 overflow-y-auto space-y-4">

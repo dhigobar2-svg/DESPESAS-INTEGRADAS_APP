@@ -20,7 +20,7 @@ export default function Toast() {
   const { toasts, dismissToast } = useData();
 
   return (
-    <div className="fixed bottom-6 right-4 z-[100] flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)]">
+    <div role="status" aria-live="polite" className="fixed bottom-6 right-4 z-[100] flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)]">
       <AnimatePresence>
         {toasts.map(t => (
           <motion.div
@@ -40,7 +40,7 @@ export default function Toast() {
               {t.action && (
                 <button
                   onClick={() => { t.action!.run(); dismissToast(t.id); }}
-                  className="mt-1.5 text-xs font-black uppercase tracking-widest text-emerald-700 hover:text-emerald-800 active:scale-95 transition-all"
+                  className="mt-1 pr-4 text-left text-xs font-black uppercase tracking-widest text-emerald-700 hover:text-emerald-800 active:scale-95 transition-all"
                 >
                   {t.action.label}
                 </button>
@@ -48,9 +48,10 @@ export default function Toast() {
             </div>
             <button
               onClick={() => dismissToast(t.id)}
-              className="text-slate-400 hover:text-slate-700 transition-colors shrink-0 mt-0.5"
+              aria-label="Fechar aviso"
+              className="w-11 h-11 -my-2.5 -mr-2 flex items-center justify-center text-slate-600 hover:text-slate-800 transition-colors shrink-0"
             >
-              <X size={14} />
+              <X size={18} />
             </button>
           </motion.div>
         ))}

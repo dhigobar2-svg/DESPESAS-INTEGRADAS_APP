@@ -123,7 +123,7 @@ export default function Notes() {
 
       {/* Contagem — o título da tela vive no cabeçalho verde do App */}
       <div className="flex items-center justify-end mb-5">
-        <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
+        <span className="text-[11px] font-bold text-slate-600 uppercase tracking-widest">
           {notes.length} nota{notes.length !== 1 ? "s" : ""}
         </span>
       </div>
@@ -131,13 +131,13 @@ export default function Notes() {
       {/* Search */}
       {notes.length > 0 && (
         <div className="relative mb-5">
-          <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-600" />
           <input
             type="text"
-            placeholder="Buscar notas…"
+            placeholder="Buscar notas…" aria-label="Buscar notas"
             value={search}
             onChange={e => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-2xl text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400/50 focus:border-amber-400 transition-all"
+            className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-2xl text-sm text-slate-800 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400/50 focus:border-amber-400 transition-all"
           />
         </div>
       )}
@@ -151,7 +151,7 @@ export default function Notes() {
           <p className="text-slate-600 font-bold text-base mb-1">
             {notes.length === 0 ? "Nenhuma nota ainda" : "Nenhuma nota encontrada"}
           </p>
-          <p className="text-slate-400 text-sm">
+          <p className="text-slate-600 text-sm">
             {notes.length === 0 ? "Use Falar, Foto ou Digitar para criar a primeira" : "Tente outro termo de busca"}
           </p>
         </div>
@@ -179,7 +179,10 @@ export default function Notes() {
                   <div className="relative">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-black text-slate-800 truncate leading-snug">{note.title}</p>
+                        <p className="text-sm font-black text-slate-800 break-words leading-snug">
+                          {/* Botão de verdade no título: o cartão inteiro só responde ao toque. */}
+                          <button type="button" className="text-left font-black min-w-11 max-w-full break-words" onClick={e => { e.stopPropagation(); openEdit(note); }}>{note.title || "Sem título"}</button>
+                        </p>
                         {note.content && (
                           <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">{note.content}</p>
                         )}
@@ -187,10 +190,10 @@ export default function Notes() {
                       {/* Delete — always visible, works on touch */}
                       <button
                         onClick={e => { e.stopPropagation(); setConfirmId(note.id); }}
-                        className="shrink-0 p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                        title="Excluir"
+                        className="w-11 h-11 -mt-2 -mr-2 shrink-0 flex items-center justify-center text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        title="Excluir" aria-label={`Excluir a nota ${note.title || "sem título"}`}
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={18} />
                       </button>
                     </div>
                     <p className="text-[11px] font-bold text-amber-600 uppercase tracking-widest mt-2">
@@ -231,15 +234,15 @@ export default function Notes() {
                 <ChevronLeft size={20} />
                 Voltar
               </button>
-              <span className="text-xs font-black uppercase tracking-widest text-slate-400">
+              <span className="text-xs font-black uppercase tracking-widest text-slate-600">
                 {isNew ? "Nova nota" : "Editar nota"}
               </span>
               <div className="flex items-center gap-3 min-w-[64px] justify-end">
                 {!isNew && (
                   <button
                     onClick={() => setConfirmId(editing.id)}
-                    className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                    title="Excluir nota"
+                    className="w-11 h-11 flex items-center justify-center text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                    title="Excluir nota" aria-label="Excluir nota"
                   >
                     <Trash2 size={16} />
                   </button>
@@ -258,20 +261,20 @@ export default function Notes() {
               <input
                 autoFocus
                 type="text"
-                placeholder="Título"
+                placeholder="Título" aria-label="Título da nota"
                 value={editing.title}
                 onChange={e => setEditing(prev => prev ? { ...prev, title: e.target.value } : prev)}
-                className="w-full bg-transparent text-2xl font-black text-slate-800 placeholder:text-slate-300 focus:outline-none leading-tight pb-3 mb-4 border-b border-amber-200"
+                className="sem-contorno w-full bg-transparent text-2xl font-black text-slate-800 placeholder:text-slate-500 focus:outline-none leading-tight pb-3 mb-4 border-b border-amber-200"
               />
               <textarea
                 ref={taRef}
-                placeholder="Comece a escrever…"
+                placeholder="Comece a escrever…" aria-label="Texto da nota"
                 value={editing.content}
                 onChange={e => {
                   autoResize(e.target);
                   setEditing(prev => prev ? { ...prev, content: e.target.value } : prev);
                 }}
-                className="w-full min-w-0 bg-transparent text-base text-slate-700 placeholder:text-slate-300 focus:outline-none resize-none leading-7"
+                className="sem-contorno w-full min-w-0 bg-transparent text-base text-slate-700 placeholder:text-slate-500 focus:outline-none resize-none leading-7"
                 style={{
                   minHeight: "60vh",
                   height: "auto",

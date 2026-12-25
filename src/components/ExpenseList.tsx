@@ -16,6 +16,7 @@ import ConfirmarEnvio, { type Formato } from "./ConfirmarEnvio";
 import ExpenseModal from "./ExpenseModal";
 import { NA_LIXEIRA } from "../lib/lixeira";
 import ConfirmModal from "./ConfirmModal";
+import BotaoIcone from "./BotaoIcone";
 import FilterBar from "./FilterBar";
 import FutureExpenses, { type FiltroVencimentos } from "./FutureExpenses";
 import { BotoesRapidos, type EntradaRapida } from "./LancamentoRapido";
@@ -314,14 +315,14 @@ export default function ExpenseList({
 
       {/* Sub-tabs: lista completa vs. próximos vencimentos */}
       <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-2xl">
-        <button onClick={() => setView("list")}
+        <button onClick={() => setView("list")} aria-pressed={view === "list"}
           className={cn("py-2 rounded-xl text-xs font-bold uppercase tracking-wide transition-all",
-            view === "list" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
+            view === "list" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-600 hover:text-slate-700")}>
           Lista
         </button>
-        <button onClick={() => setView("futures")}
+        <button onClick={() => setView("futures")} aria-pressed={view === "futures"}
           className={cn("py-2 rounded-xl text-xs font-bold uppercase tracking-wide transition-all",
-            view === "futures" ? "bg-white text-violet-700 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
+            view === "futures" ? "bg-white text-violet-700 shadow-sm" : "text-slate-600 hover:text-slate-700")}>
           Vencimentos
         </button>
       </div>
@@ -332,15 +333,15 @@ export default function ExpenseList({
       <>
       {/* Período */}
       <div className="flex items-center gap-2">
-        <div className={cn("flex-1 flex items-center justify-between card px-1 py-1", !porMes && "opacity-50")}>
-          <button onClick={() => { setTodas(false); mudarMes(-1); }} aria-label="Mês anterior" className="p-2.5 rounded-xl hover:bg-slate-100">
+        <div className={cn("flex-1 flex items-center justify-between card px-1 py-1", !porMes && "opacity-70")}>
+          <button onClick={() => { setTodas(false); mudarMes(-1); }} aria-label="Mês anterior" className="w-11 h-11 shrink-0 flex items-center justify-center rounded-xl hover:bg-slate-100">
             <ChevronLeft size={18} />
           </button>
-          <button onClick={() => { setTodas(false); setMes(mesAtual); resetPage(); }} title="Ir para o mês atual"
+          <button onClick={() => { setTodas(false); setMes(mesAtual); resetPage(); }} title="Ir para o mês atual" aria-label={`${rotuloMes(mes)}. Ir para o mês atual`}
             className="text-sm font-black uppercase tracking-wide">
             {rotuloMes(mes)}
           </button>
-          <button onClick={() => { setTodas(false); mudarMes(1); }} aria-label="Próximo mês" className="p-2.5 rounded-xl hover:bg-slate-100">
+          <button onClick={() => { setTodas(false); mudarMes(1); }} aria-label="Próximo mês" className="w-11 h-11 shrink-0 flex items-center justify-center rounded-xl hover:bg-slate-100">
             <ChevronRight size={18} />
           </button>
         </div>
@@ -369,8 +370,8 @@ export default function ExpenseList({
           { r: "Em aberto", v: soma(doPeriodo.filter(e => !e.paid)),  c: "text-amber-600" },
         ].map(x => (
           <div key={x.r} className="px-1 min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">{x.r}</p>
-            <p className={cn("text-sm min-[400px]:text-base font-black tracking-tight truncate", x.c)}>{reais(x.v)}</p>
+            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-600">{x.r}</p>
+            <p className={cn("text-xs min-[360px]:text-sm min-[400px]:text-base font-black tracking-tight whitespace-nowrap", x.c)}>{reais(x.v)}</p>
           </div>
         ))}
       </div>
@@ -418,7 +419,7 @@ export default function ExpenseList({
           </button>
           <button
             onClick={() => setSelecionados([])}
-            className="px-3 py-2 rounded-xl text-slate-500 text-[12px] font-bold uppercase tracking-widest">
+            className="px-3 py-2 rounded-xl text-slate-600 text-[12px] font-bold uppercase tracking-widest">
             Limpar
           </button>
         </div>
@@ -428,14 +429,14 @@ export default function ExpenseList({
           rolar para o lado no celular para achar valor e ações. */}
       <div className="card overflow-hidden divide-y divide-slate-100">
         {paginated.length > 0 && (
-          <label className="flex items-center gap-3 px-4 py-2.5 bg-slate-50 text-[11px] font-bold uppercase tracking-widest text-slate-500">
+          <label className="flex items-center gap-3 px-4 min-h-11 bg-slate-50 text-[11px] font-bold uppercase tracking-widest text-slate-500">
             <input
               type="checkbox"
               checked={paginated.every(e => selecionados.includes(e.id))}
               onChange={e => setSelecionados(e.target.checked
                 ? Array.from(new Set([...selecionados, ...paginated.map(x => x.id)]))
                 : selecionados.filter(id => !paginated.some(x => x.id === id)))}
-              className="w-4 h-4 rounded accent-emerald-600"
+              className="w-5 h-5 rounded accent-emerald-600 foco-dentro"
             />
             Selecionar tudo · {filtered.length} registro{filtered.length !== 1 ? "s" : ""}
           </label>
@@ -447,18 +448,18 @@ export default function ExpenseList({
           const grupo   = expense.installment_id;
           const nOcultas = grupo && ultimaDoGrupo.get(grupo) === expense.id ? ocultas.get(grupo) : undefined;
           return (
-            <div key={expense.id} className={cn("px-4 py-3 flex gap-3",
+            <div key={expense.id} className={cn("pl-1.5 pr-4 py-3 flex gap-1",
               vencida && "bg-red-50/50", selecionados.includes(expense.id) && "bg-emerald-50/60")}>
-              <input
+              <label className="w-11 h-11 -mt-2.5 shrink-0 flex items-center justify-center cursor-pointer"><input
                 type="checkbox"
                 aria-label={`Selecionar ${expense.description || "despesa"}`}
                 checked={selecionados.includes(expense.id)}
                 onChange={() => alternarSelecao(expense.id)}
-                className="w-4 h-4 mt-1 rounded accent-emerald-600 shrink-0"
-              />
+                className="w-5 h-5 rounded accent-emerald-600"
+              /></label>
               <div className="flex-1 min-w-0">
-                <div className="flex items-start gap-2">
-                  <p className="flex-1 min-w-0 text-sm font-bold text-slate-900 break-words">
+                <div className="flex flex-wrap items-start gap-x-2">
+                  <p className="flex-1 min-w-[7rem] text-sm font-bold text-slate-900 break-words">
                     {expense.description || "Sem descrição"}
                     {!!expense.installment_total && expense.installment_total > 1 && (
                       <span title={`Parcela ${expense.installment_no} de ${expense.installment_total}`}
@@ -473,7 +474,7 @@ export default function ExpenseList({
                       <span className="ml-1.5 text-[10px] font-bold text-violet-700 bg-violet-100 px-1.5 py-0.5 rounded-full">Prevista</span>
                     )}
                   </p>
-                  <p className="text-sm font-black whitespace-nowrap">{reais(expense.value)}</p>
+                  <p className="ml-auto text-sm font-black whitespace-nowrap">{reais(expense.value)}</p>
                 </div>
                 <p className="text-[12px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
                   <span className={cn("font-bold", vencida ? "text-red-600" : "text-slate-600")}>
@@ -483,34 +484,28 @@ export default function ExpenseList({
                   <span>{cat?.name ?? "Sem categoria"} · {resp?.name ?? "Sem responsável"}</span>
                 </p>
                 {expense.notes && (
-                  <p className="text-[11px] text-slate-400 italic mt-0.5 flex items-center gap-1">
+                  <p className="text-[11px] text-slate-600 italic mt-0.5 flex items-center gap-1">
                     <StickyNote size={9} className="shrink-0" /> {expense.notes}
                   </p>
                 )}
                 {expense.created_by && (
-                  <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
+                  <p className="text-[11px] text-slate-600 mt-0.5 flex items-center gap-1">
                     <UserCheck size={9} className="shrink-0" /> lançado por {expense.created_by}
                   </p>
                 )}
-                <div className="flex items-center gap-1.5 mt-2">
+                <div className="flex items-center gap-3 mt-2 -ml-2">
                   <button
                     onClick={() => pagar(expense)}
                     title={expense.paid ? "Marcar como pendente" : "Marcar como pago"}
-                    className={cn("px-3 py-1.5 rounded-full text-[11px] font-bold flex items-center gap-1.5 transition-colors",
+                    aria-label={expense.paid ? `Pago: ${expense.description || "despesa"}. Marcar como pendente` : `Marcar pago: ${expense.description || "despesa"}`}
+                    className={cn("px-3 mr-auto rounded-full text-xs font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors",
                       expense.paid ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-700 hover:bg-emerald-50")}
                   >
                     <CheckCircle2 size={13} /> {expense.paid ? "Pago" : "Marcar pago"}
                   </button>
-                  <span className="flex-1" />
-                  <button onClick={() => openEdit(expense)} title="Editar" aria-label="Editar"
-                    className="p-2 text-slate-400 hover:text-blue-600 transition-colors bg-slate-50 rounded-lg">
-                    <Edit2 size={14} />
-                  </button>
-                  <button onClick={() => expense.isVirtual ? setPular(expense) : setConfirmId(expense.id)}
-                    title={expense.isVirtual ? "Ignorar esta" : "Excluir"} aria-label={expense.isVirtual ? "Ignorar esta" : "Excluir"}
-                    className="p-2 text-slate-400 hover:text-red-600 transition-colors bg-slate-50 rounded-lg">
-                    <Trash2 size={14} />
-                  </button>
+                  <BotaoIcone rotulo={`Editar ${expense.description || "despesa"}`} icone={Edit2} onClick={() => openEdit(expense)} />
+                  <BotaoIcone rotulo={`${expense.isVirtual ? "Ignorar esta" : "Excluir"}: ${expense.description || "despesa"}`} icone={Trash2} tom="perigo"
+                    onClick={() => expense.isVirtual ? setPular(expense) : setConfirmId(expense.id)} />
                 </div>
                 {!!nOcultas && grupo && (
                   <button
@@ -519,7 +514,7 @@ export default function ExpenseList({
                       if (n.has(grupo)) n.delete(grupo); else n.add(grupo);
                       return n;
                     })}
-                    className="mt-2 text-xs font-bold text-indigo-600 hover:underline">
+                    className="mt-1 text-xs font-bold text-indigo-600 text-left hover:underline">
                     {expandidas.has(grupo) ? "Recolher parcelas" : `Ver mais ${nOcultas} parcela${nOcultas > 1 ? "s" : ""} futura${nOcultas > 1 ? "s" : ""}`}
                   </button>
                 )}
@@ -528,7 +523,7 @@ export default function ExpenseList({
           );
         })}
         {paginated.length === 0 && (
-          <p className="px-5 py-12 text-center text-slate-400 text-sm font-medium">
+          <p className="px-5 py-12 text-center text-slate-600 text-sm font-medium">
             {porMes ? `Nenhuma despesa em ${rotuloMes(mes)}.` : "Nenhuma despesa encontrada."}
           </p>
         )}

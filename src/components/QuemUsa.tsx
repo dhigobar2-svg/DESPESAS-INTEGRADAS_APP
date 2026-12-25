@@ -52,7 +52,7 @@ export default function QuemUsa({ onPronto }: { onPronto: () => void }) {
                 <button
                   key={r.id}
                   type="button"
-                  onClick={() => setNome(r.name)}
+                  onClick={() => setNome(r.name)} aria-pressed={nome === r.name}
                   className={cn(
                     "px-3 py-2 rounded-xl text-sm font-bold border transition-all active:scale-95",
                     nome === r.name

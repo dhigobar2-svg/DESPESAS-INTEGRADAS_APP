@@ -44,6 +44,8 @@ belongs in *both* `server.ts` and `netlify/functions/api.mts`.
 │   │   ├── FilterBar.tsx      # Shared filter controls
 │   │   ├── Explicacao.tsx     # "Entenda" button + sheet for every indicator
 │   │   ├── EstadoDados.tsx    # Loading skeletons, load failure, offline/slow banner
+│   │   ├── BotaoIcone.tsx     # Icon-only button (44 px, mandatory label)
+│   │   ├── FaixaRolavel.tsx   # Scrollable filters with a "there is more" hint
 │   │   ├── Campos.tsx         # Form fields: errors, person/category pickers, warnings
 │   │   ├── ConfirmarEnvio.tsx # Mandatory preview before PDF/CSV/WhatsApp
 │   │   ├── ConfirmModal.tsx   # Confirm dialog (tone: "danger" | "primary")
@@ -51,6 +53,7 @@ belongs in *both* `server.ts` and `netlify/functions/api.mts`.
 │   └── lib/
 │       ├── indicadores.ts # Every indicator: calculation + explanation (pure, tested)
 │       ├── exportar.ts    # Period label, file names, CSV, WhatsApp text (pure, tested)
+│       ├── janela.ts      # useJanela (dialog focus), keyboard/touch detection
 │       ├── validar.ts     # Entry rules shared by forms and both backends (pure, tested)
 │       ├── menu.ts        # The fixed list of screens (menu, titles, history)
 │       ├── instalar.ts    # Browser install prompt ("Baixar o app" in Settings)
@@ -463,6 +466,21 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
 - Categoria nunca vem escolhida: `sugerirCategoria` só vira botão. O responsável do aparelho
   vem marcado, sempre com o texto dizendo que foi sugerido (`responsavelDe`).
 - Dinheiro digitado passa por `mascararMoeda` (`CurrencyInput`).
+
+### Acessibilidade e toque
+
+- **Botão só com ícone é `BotaoIcone`**: 44 × 44 px e `rotulo` obrigatório, que inclui o alvo
+  ("Excluir Mercado"). Entre dois ícones de ação vão 8 px ou mais (`gap-2`/`gap-3`).
+- `index.css` garante 44 px de altura para `button`, `select`, `summary` e campos, e o
+  contorno de foco em duas cores. O contorno só aparece para quem usa teclado
+  (`data-toque`, em `lib/janela.ts`); campo mostra sempre.
+- **Toda janela usa `useJanela`** (`lib/janela.ts`): recebe o foco, prende o Tab e devolve o
+  foco ao fechar. Passe `onEsc` só onde fechar não perde o que foi digitado.
+- Texto cinza: `text-slate-600`, ou `text-slate-500` sobre branco. Nunca 400 ou 300.
+- **Nome nunca é cortado com `truncate`**: usa `break-words`, e as ações ficam numa linha própria.
+- Fila que rola para o lado usa `FaixaRolavel`; lista que rola para baixo, `HaMais`. As duas
+  mostram que há mais itens.
+- **Duas datas lado a lado só a partir de 480 px**: o iPhone escreve "25 de dez. de 2026".
 
 ### Lixeira, transferência e backup
 

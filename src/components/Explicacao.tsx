@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Info, X } from "lucide-react";
+import { useJanela } from "../lib/janela";
 import { cn } from "../lib/utils";
 import type { Explicacao } from "../lib/indicadores";
 
@@ -25,26 +26,19 @@ export default function BotaoExplicar({ explica, valor, className }: {
 }
 
 function Folha({ explica, valor, onFechar }: { explica: Explicacao; valor?: string; onFechar: () => void }) {
-  const fechar = useRef<HTMLButtonElement>(null);
-  const sair = useRef(onFechar); sair.current = onFechar;
-  useEffect(() => {
-    fechar.current?.focus();
-    const tecla = (ev: KeyboardEvent) => { if (ev.key === "Escape") sair.current(); };
-    document.addEventListener("keydown", tecla);
-    return () => document.removeEventListener("keydown", tecla);
-  }, []);
+  const caixa = useJanela(true, onFechar);
   return (
     <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center sm:p-4"
       role="dialog" aria-modal="true" aria-label={`De onde vem: ${explica.titulo}`}>
       <div className="absolute inset-0 bg-slate-900/60" onClick={onFechar} />
-      <div className="relative w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 max-h-[85vh] overflow-y-auto"
+      <div ref={caixa} tabIndex={-1} className="relative w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 max-h-[85vh] overflow-y-auto"
         style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)" }}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-lg font-black tracking-tight text-slate-900">{explica.titulo}</h2>
             {valor && <p className="text-xl font-black text-emerald-700">{valor}</p>}
           </div>
-          <button ref={fechar} type="button" onClick={onFechar} aria-label="Fechar explicação"
+          <button type="button" onClick={onFechar} aria-label="Fechar explicação"
             className="w-11 h-11 -mr-2 -mt-1 shrink-0 flex items-center justify-center text-slate-500"><X size={20} /></button>
         </div>
         <dl className="mt-3 space-y-3 text-sm text-slate-700">

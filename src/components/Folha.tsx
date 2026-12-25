@@ -1,21 +1,15 @@
 import React, { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { useJanela } from "../lib/janela";
 
 /** Painel que sobe da base da tela: Esc fecha e o foco volta para onde estava. */
 export default function Folha({ titulo, onFechar, rodape, travada, children }: {
   titulo: string; onFechar: () => void; rodape?: React.ReactNode; travada?: boolean; children: React.ReactNode;
 }) {
   const id = useId();
-  const caixa = useRef<HTMLDivElement>(null);
   const sair = useRef(onFechar); sair.current = travada ? () => {} : onFechar;
-  useEffect(() => {
-    const antes = document.activeElement as HTMLElement | null;
-    caixa.current?.focus();
-    const tecla = (ev: KeyboardEvent) => { if (ev.key === "Escape") sair.current(); };
-    document.addEventListener("keydown", tecla);
-    return () => { document.removeEventListener("keydown", tecla); antes?.focus(); };
-  }, []);
+  const caixa = useJanela(true, () => sair.current());
   return createPortal(
     <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby={id}>
       <div className="absolute inset-0 bg-slate-900/60" onClick={() => sair.current()} />

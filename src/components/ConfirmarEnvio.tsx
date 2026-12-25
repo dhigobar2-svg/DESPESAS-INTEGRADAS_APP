@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Eye, ShieldAlert, X } from "lucide-react";
+import { useJanela } from "../lib/janela";
 import { useData } from "../context/DataContext";
 import { formatarReais } from "../lib/utils";
 import { situacao } from "../lib/exportar";
@@ -23,15 +24,7 @@ export default function ConfirmarEnvio({ formato, itens, periodo, filtros, antig
   const { valoresOcultos } = useData();
   // Com "ocultar valores" ligado, a pessoa revela de propósito antes de enviar.
   const [visivel, setVisivel] = useState(!valoresOcultos);
-  const caixa = useRef<HTMLDivElement>(null);
-  const sair = useRef(onFechar); sair.current = onFechar;
-  useEffect(() => {
-    const antes = document.activeElement as HTMLElement | null;
-    caixa.current?.focus();
-    const tecla = (ev: KeyboardEvent) => { if (ev.key === "Escape") sair.current(); };
-    document.addEventListener("keydown", tecla);
-    return () => { document.removeEventListener("keydown", tecla); antes?.focus(); };
-  }, []);
+  const caixa = useJanela(true, onFechar);
   const a = ACAO[formato];
   const R = (v: number) => visivel ? formatarReais(v) : "R$ ••••";
   const linhas: [string, string][] = [

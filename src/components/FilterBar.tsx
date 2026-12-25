@@ -48,9 +48,9 @@ export default function FilterBar({
     <div className="card p-4 space-y-3">
       {onSearch && (
         <div className="relative">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search aria-hidden="true" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-600" />
           <input
-            type="text" placeholder="Buscar por descrição, categoria ou notas…"
+            type="text" aria-label="Buscar despesas" placeholder="Buscar por descrição, categoria ou notas…"
             value={search ?? ""} onChange={e => onSearch(e.target.value)}
             className="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-400"
           />
@@ -59,17 +59,15 @@ export default function FilterBar({
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         {onDateFrom && (
-          <div className="flex gap-2 col-span-2">
-            <div className="flex-1 flex items-center bg-slate-50 border border-slate-200 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500/30 focus-within:border-emerald-400 transition-colors">
-              <span className="pl-3 pr-1.5 text-sm font-medium text-slate-400 shrink-0 select-none">De</span>
-              <input type="date" value={dateFrom ?? ""} onChange={e => onDateFrom(e.target.value)}
-                className="flex-1 py-2.5 pr-3 bg-transparent text-sm text-slate-700 outline-none min-w-0" />
-            </div>
-            <div className="flex-1 flex items-center bg-slate-50 border border-slate-200 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500/30 focus-within:border-emerald-400 transition-colors">
-              <span className="pl-3 pr-1.5 text-sm font-medium text-slate-400 shrink-0 select-none">Até</span>
-              <input type="date" value={dateTo ?? ""} onChange={e => onDateTo?.(e.target.value)}
-                className="flex-1 py-2.5 pr-3 bg-transparent text-sm text-slate-700 outline-none min-w-0" />
-            </div>
+          // Uma data por linha no celular: o iPhone escreve "25 de dez. de 2026",
+          // que não cabe em meia largura.
+          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-2 col-span-2">
+            {([["De", "Vencimento a partir de", dateFrom, onDateFrom], ["Até", "Vencimento até", dateTo, onDateTo]] as const).map(([r, nome, v, mudar]) => (
+              <label key={r} className="flex items-center gap-2 text-sm font-medium text-slate-600">
+                <span className="w-8 shrink-0">{r}</span>
+                <input type="date" aria-label={nome} value={v ?? ""} onChange={e => mudar?.(e.target.value)} className="input flex-1" />
+              </label>
+            ))}
           </div>
         )}
 
@@ -106,7 +104,7 @@ export default function FilterBar({
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-slate-500 font-medium">{resultSummary}</span>
           {hasFilter && (
-            <button onClick={clearAll} className="text-xs text-emerald-600 font-bold hover:underline shrink-0">
+            <button onClick={clearAll} className="text-xs text-emerald-700 font-bold underline shrink-0 px-2">
               Limpar filtros
             </button>
           )}

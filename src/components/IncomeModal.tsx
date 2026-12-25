@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { format } from "date-fns";
 import { RefreshCw, X, Check } from "lucide-react";
 import { Income } from "../types";
+import { useJanela } from "../lib/janela";
 import { useData } from "../context/DataContext";
 import { generateId, cn, formatCurrency } from "../lib/utils";
 import { avisosDoFormulario, dataBR, errosDoFormulario, FREQUENCIAS, partesFrequencia, provavelDuplicada, type Formulario } from "../lib/validar";
@@ -39,6 +40,7 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
   } = useData();
 
   const [form,          setForm]          = useState<Partial<Income>>(emptyForm());
+  const caixa = useJanela(open);
   const [avisos,        setAvisos]        = useState<string[]>([]);
   const [doAparelho,    setDoAparelho]    = useState(false);
   const [vez,           setVez]           = useState(0);
@@ -150,7 +152,7 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
             initial={{ opacity: 0, scale: 0.9, y: 20 }}
             animate={{ opacity: 1, scale: 1,   y: 0  }}
             exit={{   opacity: 0, scale: 0.9,  y: 20 }}
-            role="dialog" aria-modal="true" aria-labelledby="ent-titulo"
+            ref={caixa} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="ent-titulo"
             className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-y-auto max-h-[90vh]"
           >
             <div className="p-6">
@@ -158,7 +160,7 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
                 <h2 id="ent-titulo" className="text-xl font-black tracking-tighter uppercase">
                   {editing ? "Editar Entrada" : "Nova Entrada"}
                 </h2>
-                <button type="button" onClick={onClose} aria-label="Fechar" className="p-3 -mr-2 text-slate-500 hover:text-slate-700 transition-colors">
+                <button type="button" onClick={onClose} aria-label="Fechar" className="w-11 h-11 -mr-2 shrink-0 flex items-center justify-center text-slate-500 hover:text-slate-700 transition-colors">
                   <X size={18} />
                 </button>
               </div>
@@ -174,7 +176,7 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
 
                 {/* Data e Valor — duas colunas iguais cobrindo exatamente a
                     largura do campo Descrição. */}
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-4">
                   <Campo id={id("data")} rotulo="Data" obrigatorio erro={visto.data}>
                     {a => <input {...a} type="date" value={form.date ?? ""} onChange={e => mudar({ date: e.target.value })}
                       className={cn("input", visto.data && "border-red-500")} />}
@@ -213,12 +215,12 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
                     form.recurring ? "border-teal-400 bg-teal-50" : "border-slate-200 bg-slate-50 hover:border-slate-300",
                   )}
                 >
-                  <RefreshCw size={18} className={form.recurring ? "text-teal-500" : "text-slate-400"} />
+                  <RefreshCw size={18} className={form.recurring ? "text-teal-500" : "text-slate-600"} />
                   <div className="flex-1">
                     <p className={cn("text-sm font-bold", form.recurring ? "text-teal-700" : "text-slate-600")}>
                       Repetir automaticamente
                     </p>
-                    <p className={cn("text-[11px] mt-0.5", form.recurring ? "text-teal-500" : "text-slate-400")}>
+                    <p className={cn("text-[11px] mt-0.5", form.recurring ? "text-teal-500" : "text-slate-600")}>
                       {form.recurring
                         ? `Lançada automaticamente ${rotuloEscolhido.toLowerCase()}, no mesmo dia. Desligue para parar.`
                         : "Marque para que esta entrada se repita automaticamente."}

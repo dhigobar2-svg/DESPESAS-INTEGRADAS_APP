@@ -1,6 +1,7 @@
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { AlertTriangle } from "lucide-react";
+import { useJanela } from "../lib/janela";
 
 interface Props {
   open:          boolean;
@@ -19,6 +20,7 @@ export default function ConfirmModal({
   confirmLabel = "Excluir", tone = "danger",
   onConfirm, onCancel,
 }: Props) {
+  const caixa = useJanela(open, onCancel);
   const danger = tone === "danger";
   return (
     <AnimatePresence>
@@ -35,13 +37,14 @@ export default function ConfirmModal({
             initial={{ opacity: 0, scale: 0.9, y: 20 }}
             animate={{ opacity: 1, scale: 1,   y: 0  }}
             exit={{   opacity: 0, scale: 0.9,  y: 20 }}
+            ref={caixa} tabIndex={-1} role="alertdialog" aria-modal="true" aria-labelledby="confirmar-titulo" aria-describedby="confirmar-texto"
             className="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl p-8 text-center"
           >
             <div className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-4 ${danger ? "bg-red-100" : "bg-emerald-100"}`}>
               <AlertTriangle size={28} className={danger ? "text-red-600" : "text-emerald-600"} />
             </div>
-            <h2 className="text-lg font-black tracking-tight mb-2 break-words">{title}</h2>
-            <p className="text-sm text-slate-500 mb-8">{message}</p>
+            <h2 id="confirmar-titulo" className="text-lg font-black tracking-tight mb-2 break-words">{title}</h2>
+            <p id="confirmar-texto" className="text-sm text-slate-600 mb-8">{message}</p>
             <div className="flex gap-3">
               <button
                 onClick={onCancel}

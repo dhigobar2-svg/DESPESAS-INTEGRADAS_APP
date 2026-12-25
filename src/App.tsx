@@ -76,13 +76,13 @@ const MenuButton = ({
     </div>
     <div className="flex-1 min-w-0">
       <h3 className="text-base min-[360px]:text-lg font-black tracking-tight uppercase leading-tight">{title}</h3>
-      <p className="text-[13px] font-semibold text-slate-400 leading-tight mt-0.5">{subtitle}</p>
+      <p className="text-[13px] font-semibold text-slate-600 leading-tight mt-0.5">{subtitle}</p>
       {/* O selo sozinho não dizia o que contava. */}
       {!!badge && badgeTexto && (
         <p className={cn("text-xs font-bold mt-1", badgeUrgent ? "text-amber-700" : "text-slate-600")}>{badgeTexto}</p>
       )}
     </div>
-    <ChevronRight size={22} className="text-slate-300 group-hover:text-slate-600 transition-colors shrink-0" />
+    <ChevronRight size={22} className="text-slate-500 group-hover:text-slate-600 transition-colors shrink-0" />
   </button>
 );
 
@@ -105,7 +105,7 @@ const ResumoTile = ({
   <button
     onClick={onClick}
     className={cn(
-      "w-full h-full flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 p-2.5 sm:p-3.5 text-left hover:bg-slate-50 active:bg-slate-100 transition-colors",
+      "w-full h-full flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 p-2.5 sm:p-3.5 text-left hover:bg-slate-50 active:bg-slate-100 transition-colors foco-dentro",
     )}
   >
     <span className={cn(
@@ -124,7 +124,7 @@ const ResumoTile = ({
       )}>
         {valor}
       </span>
-      <span className={cn("block text-[10px] font-semibold leading-tight mt-0.5", legendaClass ?? "text-slate-400")}>
+      <span className={cn("block text-[10px] font-semibold leading-tight mt-0.5", legendaClass ?? "text-slate-600")}>
         {legenda}
       </span>
     </span>
@@ -329,7 +329,7 @@ function Shell() {
         <div className={cn("mx-auto relative px-4", isMenu ? "max-w-6xl" : "max-w-4xl")}>
           <div className="flex items-center justify-between gap-2 min-h-11">
             {isMenu ? (
-              <span className="text-[11px] font-black uppercase tracking-[0.2em] text-white/70">
+              <span className="text-[11px] font-black uppercase tracking-[0.2em] text-white">
                 Despesas Integradas
               </span>
             ) : (
@@ -337,11 +337,11 @@ function Shell() {
                 <button
                   onClick={() => handleTabChange("menu")}
                   aria-label="Voltar"
-                  className="p-2.5 -ml-2.5 text-white/80 hover:text-white active:scale-95 transition-all"
+                  className="w-11 h-11 -ml-2.5 shrink-0 flex items-center justify-center text-white hover:text-white active:scale-95 transition-all"
                 >
                   <ChevronLeft size={24} />
                 </button>
-                <h1 className="text-lg font-black tracking-tight truncate">
+                <h1 className="text-lg font-black tracking-tight leading-tight min-w-0">
                   {tituloTela(activeTab)}
                 </h1>
               </div>
@@ -389,7 +389,7 @@ function Shell() {
                 onClick={alternarValores}
                 aria-label={valoresOcultos ? "Mostrar valores" : "Ocultar valores"}
                 title={valoresOcultos ? "Mostrar valores" : "Ocultar valores"}
-                className="w-10 h-10 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center active:scale-95 transition-all"
+                className="w-11 h-11 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center active:scale-95 transition-all"
               >
                 {valoresOcultos ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>

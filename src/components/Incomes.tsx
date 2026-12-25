@@ -12,6 +12,7 @@ import { Income } from "../types";
 import { NA_LIXEIRA } from "../lib/lixeira";
 import ConfirmModal from "./ConfirmModal";
 import MultiSelect from "./MultiSelect";
+import BotaoIcone from "./BotaoIcone";
 import IncomeModal from "./IncomeModal";
 import LancamentoRapido, { BotoesRapidos, type EntradaRapida } from "./LancamentoRapido";
 import { resumoDoMes, soma, type Explicacao } from "../lib/indicadores";
@@ -152,14 +153,14 @@ export default function Incomes() {
       <div className="flex items-center justify-center gap-2">
         <div className="flex items-center gap-1 shrink-0">
           <button onClick={prevMonth} aria-label="Mês anterior"
-            className="p-2 rounded-xl hover:bg-slate-100 active:scale-95 transition-all">
+            className="w-11 h-11 flex items-center justify-center rounded-xl hover:bg-slate-100 active:scale-95 transition-all">
             <ChevronLeft size={16} />
           </button>
           <span className="text-sm font-black uppercase tracking-widest w-24 text-center">
             {format(selectedMonth, "MMM yyyy", { locale: ptBR })}
           </span>
           <button onClick={nextMonth} aria-label="Próximo mês"
-            className="p-2 rounded-xl hover:bg-slate-100 active:scale-95 transition-all">
+            className="w-11 h-11 flex items-center justify-center rounded-xl hover:bg-slate-100 active:scale-95 transition-all">
             <ChevronRight size={16} />
           </button>
         </div>
@@ -196,7 +197,7 @@ export default function Incomes() {
           <p className={cn("text-[12px] font-bold mt-2 flex items-center gap-1",
             variacao > 0 ? "text-emerald-600" : "text-amber-600")}>
             {variacao > 0 ? "▲" : "▼"} {Math.abs(variacao).toFixed(0)}% em entradas em relação ao mês anterior
-            <span className="text-slate-400 font-medium">
+            <span className="text-slate-600 font-medium">
               ({reais(totalMesAnterior)})
             </span>
           </p>
@@ -206,9 +207,9 @@ export default function Incomes() {
       {/* Filtros — mesmo padrão de Minhas Despesas */}
       <div className="card p-4 space-y-3">
         <div className="relative">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-600" />
           <input
-            type="text" placeholder="Buscar por descrição, tipo, notas ou quem lançou…"
+            type="text" aria-label="Buscar entradas" placeholder="Buscar por descrição, tipo, notas ou quem lançou…"
             value={busca} onChange={e => setBusca(e.target.value)}
             className="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-400"
           />
@@ -230,7 +231,7 @@ export default function Incomes() {
             <span className="text-xs text-slate-500 font-medium">
               {displayedIncomes.length} entrada{displayedIncomes.length === 1 ? "" : "s"} · {reais(totalIncome)}
             </span>
-            <button onClick={limparFiltros} className="text-xs text-emerald-600 font-bold hover:underline shrink-0">
+            <button onClick={limparFiltros} className="text-xs text-emerald-700 font-bold underline shrink-0 px-2">
               Limpar filtros
             </button>
           </div>
@@ -246,7 +247,7 @@ export default function Incomes() {
               ? "Nenhuma entrada encontrada com esses filtros"
               : `Nenhuma entrada em ${format(selectedMonth, "MMMM yyyy", { locale: ptBR })}`}
           </p>
-          <p className="text-slate-400 text-xs mt-1">
+          <p className="text-slate-600 text-xs mt-1">
             {temFiltro ? "Ajuste ou limpe os filtros para ver os lançamentos." : "Use Falar, Foto ou Digitar para incluir uma entrada."}
           </p>
         </div>
@@ -271,23 +272,25 @@ export default function Incomes() {
               const futura = !jaRecebida(inc, hoje);
               return (
                 <div key={inc.id} className={cn(
-                  "flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition-colors",
+                  "px-4 py-4 hover:bg-slate-50 transition-colors",
                   futura && "bg-violet-50/40",
                 )}>
+                  <div className="flex items-start gap-3">
                   {/* Date badge */}
                   <div className={cn(
                     "w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white shrink-0",
                     futura ? "bg-violet-400" : "bg-emerald-500",
                   )}>
                     <span className="text-base font-black leading-none">{dateObj.getDate()}</span>
-                    <span className="text-[11px] opacity-80 font-bold">{format(dateObj, "MMM", { locale: ptBR })}</span>
+                    <span className="text-[11px] font-bold">{format(dateObj, "MMM", { locale: ptBR })}</span>
                   </div>
 
                   {/* Info */}
-                  <div className="flex-1 min-w-0">
+                  <div className="flex-1 min-w-0 flex flex-wrap gap-x-3">
+                  <div className="flex-1 min-w-[7.5rem]">
                     {/* O título fica sozinho na linha para não ser truncado cedo
                         demais; os marcadores vão para a linha dos chips abaixo. */}
-                    <p className="text-sm font-bold text-slate-900 truncate">{inc.description}</p>
+                    <p className="text-sm font-bold text-slate-900 break-words">{inc.description}</p>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <span
                         className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full uppercase tracking-widest"
@@ -310,36 +313,26 @@ export default function Incomes() {
                       {resp && <p className="text-[11px] text-slate-500 uppercase font-medium">{resp.name}</p>}
                     </div>
                     {inc.created_by && !inc.isVirtual && (
-                      <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
+                      <p className="text-[11px] text-slate-600 mt-0.5 flex items-center gap-1">
                         <UserCheck size={10} /> lançado por {inc.created_by}
                       </p>
                     )}
                     {inc.notes && (
-                      <p className="text-[11px] text-slate-400 italic mt-0.5 flex items-center gap-1">
+                      <p className="text-[11px] text-slate-600 italic mt-0.5 flex items-center gap-1">
                         <StickyNote size={10} /> {inc.notes}
                       </p>
                     )}
                   </div>
 
-                  {/* Value + actions */}
-                  <div className="flex flex-col items-end gap-1.5 shrink-0">
-                    <p className={cn("text-sm font-black", futura ? "text-violet-600" : "text-emerald-600")}>
+                    <p className={cn("ml-auto text-sm font-black shrink-0", futura ? "text-violet-600" : "text-emerald-600")}>
                       {reais(inc.value)}
                     </p>
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => openEdit(inc)}
-                        title={inc.isVirtual ? "Editar esta entrada futura" : "Editar"}
-                        className="p-2.5 text-slate-500 hover:text-blue-600 bg-slate-50 hover:bg-blue-50 rounded-lg transition-colors">
-                        <Edit2 size={16} />
-                      </button>
-                      <button
-                        onClick={() => inc.isVirtual ? setVirtualConfirmId(inc.id) : setConfirmId(inc.id)}
-                        title={inc.isVirtual ? "Parar de repetir" : "Excluir"}
-                        className="p-2.5 text-slate-500 hover:text-red-600 bg-slate-50 hover:bg-red-50 rounded-lg transition-colors">
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
+                  </div>
+                  </div>
+                  <div className="flex justify-end gap-3 mt-2">
+                    <BotaoIcone rotulo={`${inc.isVirtual ? "Editar esta entrada futura" : "Editar"}: ${inc.description || "entrada"}`} icone={Edit2} onClick={() => openEdit(inc)} />
+                    <BotaoIcone rotulo={`${inc.isVirtual ? "Parar de repetir" : "Excluir"}: ${inc.description || "entrada"}`} icone={Trash2} tom="perigo"
+                      onClick={() => inc.isVirtual ? setVirtualConfirmId(inc.id) : setConfirmId(inc.id)} />
                   </div>
                 </div>
               );

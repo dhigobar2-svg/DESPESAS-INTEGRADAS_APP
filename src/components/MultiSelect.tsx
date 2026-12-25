@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, X } from "lucide-react";
 import { cn } from "../lib/utils";
+import { HaMais, useSobra } from "./FaixaRolavel";
 
 export interface MultiOption {
   id:     string;
@@ -56,6 +57,9 @@ export default function MultiSelect({
     : selected.length === 1 ? (options.find(o => o.id === selected[0])?.name ?? allLabel)
     : `${selected.length} ${countLabel ?? "selecionados"}`;
 
+  // Perto da borda direita a lista abre alinhada por ela, para não sair da tela.
+  const aDireita = () => (boxRef.current?.getBoundingClientRect().left ?? 0) + 200 > window.innerWidth;
+
   return (
     <div className="relative min-w-0" ref={boxRef}>
       <button
@@ -63,6 +67,7 @@ export default function MultiSelect({
         onClick={() => setOpen(o => !o)}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-label={`Filtrar por ${countLabel ?? "opções"}: ${summary}`}
         title={selected.length > 1
           ? options.filter(o => selected.includes(o.id)).map(o => o.name).join(", ")
           : summary}
@@ -71,28 +76,26 @@ export default function MultiSelect({
           selected.length > 0 && "border-emerald-400 bg-emerald-50/60 text-emerald-700",
         )}
       >
-        <span className="truncate">{summary}</span>
+        <span className="min-w-0 break-words leading-tight">{summary}</span>
         <ChevronDown size={14} className={cn("shrink-0 transition-transform", open && "rotate-180")} />
       </button>
 
       {open && (
-        <div
-          role="listbox"
-          aria-multiselectable
-          className="absolute z-30 mt-1 w-full min-w-[11rem] max-h-60 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl py-1"
-        >
+        <Lista aDireita={aDireita()} rotulo={`Filtrar por ${countLabel ?? "opções"}`}>
           {/* "Todos" limpa a seleção — equivalente a não filtrar. */}
           <button
             type="button"
+            role="option"
+            aria-selected={selected.length === 0}
             onClick={() => { onChange([]); setOpen(false); }}
             className="w-full flex items-center gap-2 px-3 py-2.5 text-xs font-bold text-slate-500 hover:bg-slate-50 active:bg-slate-100 transition-colors"
           >
             <X size={13} className="shrink-0" />
-            <span className="truncate">{allLabel}</span>
+            <span className="min-w-0 break-words text-left">{allLabel}</span>
           </button>
 
           {options.length === 0 && (
-            <p className="px-3 py-2.5 text-xs text-slate-400">{emptyMessage ?? "Nada cadastrado"}</p>
+            <p className="px-3 py-2.5 text-xs text-slate-600">{emptyMessage ?? "Nada cadastrado"}</p>
           )}
 
           {options.map(opt => {
@@ -110,7 +113,7 @@ export default function MultiSelect({
                 )}
               >
                 <span className={cn(
-                  "w-4 h-4 rounded border flex items-center justify-center shrink-0",
+                  "w-5 h-5 rounded border flex items-center justify-center shrink-0",
                   checked ? "bg-emerald-500 border-emerald-500" : "border-slate-300",
                 )}>
                   {checked && <Check size={11} className="text-white" strokeWidth={3.5} />}
@@ -118,12 +121,22 @@ export default function MultiSelect({
                 {opt.color && (
                   <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: opt.color }} />
                 )}
-                <span className="truncate">{opt.name}</span>
+                <span className="min-w-0 break-words text-left">{opt.name}</span>
               </button>
             );
           })}
-        </div>
+        </Lista>
       )}
+    </div>
+  );
+}
+
+function Lista({ aDireita, rotulo, children }: { aDireita: boolean; rotulo: string; children: React.ReactNode }) {
+  const { ref, depois } = useSobra<HTMLDivElement>("y");
+  return (
+    <div className={cn("absolute z-30 mt-1 w-full min-w-[12rem] bg-white border border-slate-200 rounded-xl shadow-xl", aDireita && "right-0")}>
+      <div ref={ref} role="listbox" aria-label={rotulo} aria-multiselectable className="max-h-64 overflow-y-auto py-1">{children}</div>
+      <HaMais visivel={depois} />
     </div>
   );
 }

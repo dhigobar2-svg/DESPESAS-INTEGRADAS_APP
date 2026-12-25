@@ -9,11 +9,15 @@
   body {
     @apply antialiased;
   }
+  /* Área de toque mínima de 44 px. É rede de segurança: botão só com ícone usa
+     BotaoIcone, que garante também a largura. */
+  button, select, summary, textarea, input:not([type="checkbox"]):not([type="radio"]) { min-height: 2.75rem; }
+  ::placeholder { color: var(--color-slate-500); opacity: 1; }
 }
 
 @layer components {
   .label {
-    @apply text-[10px] font-bold uppercase text-slate-400 block mb-1 tracking-wider;
+    @apply text-[10px] font-bold uppercase text-slate-600 block mb-1 tracking-wider;
   }
   .input {
     @apply w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold
@@ -37,6 +41,7 @@
   .input[type="date"]::-webkit-date-and-time-value {
     text-align: left;
     margin: 0;
+    white-space: nowrap;
   }
   .input[type="date"]::-webkit-calendar-picker-indicator {
     margin-left: auto;
@@ -75,7 +80,21 @@
 @media (pointer: coarse) {
   input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px !important; }
   .input:not(textarea) { padding-left: 0.75rem; padding-right: 0.75rem; }
-  .input[type="date"] { font-size: 16px !important; padding-left: 0.6rem; padding-right: 0.4rem; letter-spacing: -0.03em; }
+  .input[type="date"] { font-size: 16px !important; padding-left: 0.6rem; padding-right: 0.4rem; }
 }
+/* Foco do teclado. Duas cores, para aparecer tanto no branco quanto no verde.
+   Fora das camadas para vencer os outline-none das telas. `data-toque` (lib/janela.ts)
+   tira o contorno dos botões para quem só usa o dedo. */
+html:not([data-toque]) :focus-visible { outline: 3px solid #0f172a; outline-offset: 2px; box-shadow: 0 0 0 2px #fff; }
+/* Campo mostra sempre onde se digita. O de data tem partes internas: :focus-within. */
+html :is(input, select, textarea):is(:focus-visible, [type="date"]:focus-within) { outline: 2px solid #047857; outline-offset: 0; box-shadow: none; }
+html:not([data-toque]) :is(input[type="checkbox"], input[type="radio"]):focus-visible { outline: 3px solid #0f172a; outline-offset: 2px; }
+/* Colado na borda de um cartão que corta o que passa: contorno por dentro. */
+html:not([data-toque]) .foco-dentro:focus-visible { outline-offset: -4px; box-shadow: inset 0 0 0 1px #fff; }
+/* O campo de arquivo é invisível: quem mostra o foco é o rótulo em volta. */
+html:not([data-toque]) label:has(input[type="file"]:focus-visible) { outline: 3px solid #0f172a; outline-offset: 2px; }
+/* Janela que recebe o foco ao abrir, e o papel em branco das notas. */
+html [tabindex="-1"]:focus-visible, html .sem-contorno:focus-visible { outline: none !important; box-shadow: none !important; }
+
 /* Dois toques rápidos num botão também ampliavam a tela. */
 button, a, label, select, summary { touch-action: manipulation; }
