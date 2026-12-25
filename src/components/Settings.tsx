@@ -1,34 +1,36 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { motion } from "motion/react";
 import {
   User, Tag, Users, Camera, Trash2, Edit2, Check, X,
   DollarSign, TrendingUp, Copy,
-  DatabaseBackup, Download, Upload, Lock, UserCheck, History, Smartphone,
+  Lock, UserCheck, Smartphone,
 } from "lucide-react";
-import { useData, apiFetch } from "../context/DataContext";
+import { useData } from "../context/DataContext";
 import { generateId, cn, formatCurrency, parseCurrency } from "../lib/utils";
 import { Category, Responsible, Budget, IncomeType } from "../types";
 import ConfirmModal from "./ConfirmModal";
+import BackupConfig from "./BackupConfig";
+import Lixeira from "./Lixeira";
+import ExcluirCadastro, { type Cadastro } from "./ExcluirCadastro";
+import { NA_LIXEIRA } from "../lib/lixeira";
 import CadastroModal, { type DadosCadastro } from "./CadastroModal";
 import { BotaoIncluir } from "./LancamentoRapido";
 import { instalar, useInstalacao } from "../lib/instalar";
 import NotificacoesConfig from "./NotificacoesConfig";
 
-type DeleteTarget = { table: string; id: string; label: string } | null;
-
 export default function Settings() {
   const {
     categories, responsibles, profile, budgets, incomeTypes,
-    expenses, recurring, incomes, recurringIncomes, recurringSkips, notes,
     saveProfile, saveCategory, saveResponsible, saveBudget, saveIncomeType,
-    deleteItem, readPhoto, addToast, restoreBackup,
+    deleteItem, readPhoto, addToast,
     authEnabled, signOut,
     deviceUser, setDeviceUser,
   } = useData();
 
-  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null);
+  const [cadastroAlvo,  setCadastroAlvo]  = useState<Cadastro | null>(null);
+  const [orcamentoAlvo, setOrcamentoAlvo] = useState<{ id: string; nome: string } | null>(null);
 
   const instalacao = useInstalacao();
 
@@ -195,85 +197,6 @@ export default function Settings() {
     setEditingItId(null);
   };
 
-  // ── Backup ────────────────────────────────────────────────────────────────────
-  const [importPending, setImportPending] = useState<{ data: unknown; count: number } | null>(null);
-
-  // ── Backups automáticos (guardados no servidor) ──────────────────────────────
-  const [backups,  setBackups]  = useState<{ chave: string; data: string }[]>([]);
-  const [ocupado,  setOcupado]  = useState(false);
-  // Restaurar mexe em muitos registros de uma vez: confirma antes, igual à
-  // restauração por arquivo. Sem isso, um toque errado na lista já aplicava.
-  const [backupPendente, setBackupPendente] = useState<{ chave: string; data: string } | null>(null);
-
-  const carregarBackups = useCallback(async () => {
-    try {
-      const res = await apiFetch("/api/backups");
-      if (!res.ok) return;
-      const body = await res.json();
-      setBackups(Array.isArray(body.backups) ? body.backups : []);
-    } catch { /* sem servidor: a seção simplesmente não aparece */ }
-  }, []);
-
-  useEffect(() => { carregarBackups(); }, [carregarBackups]);
-
-  const gerarBackupAgora = async () => {
-    setOcupado(true);
-    try {
-      const res = await apiFetch("/api/backups", { method: "POST" });
-      if (res.ok) { addToast("success", "Backup gerado!"); await carregarBackups(); }
-      else addToast("error", "Não consegui gerar o backup agora.");
-    } catch { addToast("error", "Sem conexão com o servidor."); }
-    setOcupado(false);
-  };
-
-  const restaurarBackup = async (chave: string) => {
-    setOcupado(true);
-    try {
-      const res = await apiFetch(`/api/backups/${encodeURIComponent(chave)}`);
-      if (!res.ok) { addToast("error", "Não consegui baixar esse backup."); setOcupado(false); return; }
-      // Mesma restauração do arquivo manual: mescla por id, nunca apaga.
-      const n = restoreBackup(await res.json());
-      addToast(n > 0 ? "success" : "info",
-        n > 0 ? `${n} registro(s) restaurados do backup.` : "O backup não tinha registros novos.");
-    } catch { addToast("error", "Sem conexão com o servidor."); }
-    setOcupado(false);
-  };
-
-  const exportBackup = () => {
-    const backup = {
-      app: "despesas-integradas", version: 1, exported_at: new Date().toISOString(),
-      profile, expenses, categories, responsibles, budgets, recurring,
-      incomes, incomeTypes, recurringIncomes, recurringSkips, notes,
-    };
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement("a");
-    a.href = url;
-    a.download = `backup-despesas-${format(new Date(), "yyyy-MM-dd")}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    addToast("success", "Backup exportado!");
-  };
-
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = ""; // permite escolher o mesmo arquivo novamente
-    if (!file) return;
-    try {
-      const data = JSON.parse(await file.text()) as Record<string, unknown>;
-      const lists: unknown[] = [
-        data?.expenses, data?.categories, data?.responsibles, data?.budgets, data?.recurring,
-        data?.incomes, data?.incomeTypes, data?.recurringIncomes, data?.recurringSkips, data?.notes,
-      ];
-      const count = lists.reduce<number>((s, l) => s + (Array.isArray(l) ? l.length : 0), 0);
-      if (!count) { addToast("error", "Arquivo de backup inválido ou vazio."); return; }
-      // Confirmação antes de aplicar — restauração mescla dados em massa.
-      setImportPending({ data, count });
-    } catch {
-      addToast("error", "Não foi possível ler o arquivo. Ele não é um backup válido.");
-    }
-  };
-
   // ── Available months for budget selector ──────────────────────────────────────
   // Current month first (it's the default), then upcoming, then a few past for
   // reference — so the user can set this month's budget without navigating back.
@@ -381,59 +304,9 @@ export default function Settings() {
         </section>
       )}
 
-      {/* ── Backup ────────────────────────────────────────────────────────────── */}
-      <section className="card p-6">
-        <h3 className="section-title"><DatabaseBackup size={16} /> Backup dos Dados</h3>
-        <p className="text-sm text-slate-500 mb-4">
-          Exporte todos os dados (despesas, entradas, categorias, recorrentes, notas…)
-          para um arquivo JSON e restaure quando precisar. A restauração mescla os
-          dados com os atuais. Nada é excluído.
-        </p>
-        <div className="flex flex-col sm:flex-row gap-2">
-          <button
-            onClick={exportBackup}
-            className="btn-primary flex-1 py-3 flex items-center justify-center gap-1.5"
-          >
-            <Download size={14} /> Exportar backup
-          </button>
-          <label className="btn-secondary flex-1 py-3 flex items-center justify-center gap-1.5 cursor-pointer">
-            <Upload size={14} /> Restaurar backup
-            <input type="file" accept="application/json,.json" className="hidden" onChange={handleImportFile} />
-          </label>
-        </div>
-      </section>
+      <BackupConfig />
 
-      {/* ── Backups automáticos ───────────────────────────────────────────────── */}
-      {/* Só aparece quando há servidor (em modo local não existem backups). */}
-      {backups.length > 0 && (
-        <section className="card p-6">
-          <h3 className="section-title"><History size={16} /> Backups automáticos</h3>
-          <p className="text-sm text-slate-500 mb-4">
-            O servidor guarda uma cópia por dia dos últimos 30 dias. Restaurar mescla
-            com o que já existe. Nada é apagado.
-          </p>
-          <div className="space-y-2 mb-4 max-h-56 overflow-y-auto">
-            {backups.map(b => (
-              <div key={b.chave} className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
-                <span className="text-sm font-bold text-slate-700">
-                  {b.data.split("-").reverse().join("/")}
-                </span>
-                <button
-                  onClick={() => setBackupPendente(b)}
-                  disabled={ocupado}
-                  className="text-xs font-bold text-emerald-600 hover:underline disabled:opacity-40"
-                >
-                  Restaurar
-                </button>
-              </div>
-            ))}
-          </div>
-          <button onClick={gerarBackupAgora} disabled={ocupado}
-            className="btn-secondary w-full py-2.5 flex items-center justify-center gap-1.5 disabled:opacity-50">
-            <DatabaseBackup size={14} /> Fazer backup agora
-          </button>
-        </section>
-      )}
+      <Lixeira />
 
       {/* ── Categories ────────────────────────────────────────────────────────── */}
       <section className="card p-6">
@@ -465,7 +338,7 @@ export default function Settings() {
                       className="p-1.5 text-slate-400 hover:text-blue-600 transition-colors">
                       <Edit2 size={14} />
                     </button>
-                    <button onClick={() => setDeleteTarget({ table: "categories", id: cat.id, label: cat.name })}
+                    <button aria-label={`Excluir ${cat.name}`} onClick={() => setCadastroAlvo({ tabela: "categories", id: cat.id, nome: cat.name })}
                       className="p-1.5 text-slate-400 hover:text-red-600 transition-colors">
                       <Trash2 size={14} />
                     </button>
@@ -523,7 +396,7 @@ export default function Settings() {
                       className="p-1.5 text-slate-400 hover:text-blue-600 transition-colors">
                       <Edit2 size={14} />
                     </button>
-                    <button onClick={() => setDeleteTarget({ table: "responsibles", id: resp.id, label: resp.name })}
+                    <button aria-label={`Excluir ${resp.name}`} onClick={() => setCadastroAlvo({ tabela: "responsibles", id: resp.id, nome: resp.name })}
                       title="Excluir"
                       className="p-1.5 text-slate-400 hover:text-red-600 transition-colors">
                       <Trash2 size={14} />
@@ -589,7 +462,7 @@ export default function Settings() {
                   />
                 </div>
                 {existing && (
-                  <button onClick={() => setDeleteTarget({ table: "budgets", id: existing.id, label: `orçamento de ${cat.name}` })}
+                  <button aria-label={`Excluir o orçamento de ${cat.name}`} onClick={() => setOrcamentoAlvo({ id: existing.id, nome: cat.name })}
                     className="p-1.5 text-slate-400 hover:text-red-600 transition-colors">
                     <Trash2 size={14} />
                   </button>
@@ -630,7 +503,7 @@ export default function Settings() {
                       className="p-1.5 text-slate-400 hover:text-blue-600 transition-colors">
                       <Edit2 size={14} />
                     </button>
-                    <button onClick={() => setDeleteTarget({ table: "income_types", id: it.id, label: it.name })}
+                    <button aria-label={`Excluir ${it.name}`} onClick={() => setCadastroAlvo({ tabela: "income_types", id: it.id, nome: it.name })}
                       className="p-1.5 text-slate-400 hover:text-red-600 transition-colors">
                       <Trash2 size={14} />
                     </button>
@@ -653,49 +526,13 @@ export default function Settings() {
           comFoto={cadastro === "responsavel"} onSalvar={cadastrar} onClose={() => setCadastro(null)} />
       )}
 
-      {/* Confirm delete */}
+      {cadastroAlvo && <ExcluirCadastro alvo={cadastroAlvo} onFechar={() => setCadastroAlvo(null)} />}
       <ConfirmModal
-        open={!!deleteTarget}
-        message={`Excluir "${deleteTarget?.label}"? Esta ação não pode ser desfeita.`}
-        onConfirm={() => {
-          if (deleteTarget) deleteItem(deleteTarget.table, deleteTarget.id);
-          setDeleteTarget(null);
-        }}
-        onCancel={() => setDeleteTarget(null)}
-      />
-
-      {/* Confirmação da restauração de um backup do servidor */}
-      <ConfirmModal
-        open={!!backupPendente}
-        title="Restaurar backup"
-        confirmLabel="Restaurar"
-        tone="primary"
-        message={`Restaurar a cópia de ${backupPendente?.data.split("-").reverse().join("/") ?? ""}? Os dados são mesclados aos atuais. Nada é apagado.`}
-        onConfirm={() => {
-          if (backupPendente) restaurarBackup(backupPendente.chave);
-          setBackupPendente(null);
-        }}
-        onCancel={() => setBackupPendente(null)}
-      />
-
-      {/* Confirm backup restore */}
-      <ConfirmModal
-        open={!!importPending}
-        title="Restaurar backup"
-        confirmLabel="Restaurar"
-        tone="primary"
-        message={`Restaurar backup com ${importPending?.count} registro(s)? Os dados serão mesclados aos atuais. Nada será excluído.`}
-        onConfirm={() => {
-          if (importPending) {
-            const n = restoreBackup(importPending.data);
-            addToast(
-              n > 0 ? "success" : "error",
-              n > 0 ? `Backup restaurado: ${n} registro(s) importado(s).` : "Arquivo de backup inválido.",
-            );
-          }
-          setImportPending(null);
-        }}
-        onCancel={() => setImportPending(null)}
+        open={!!orcamentoAlvo}
+        title={`Excluir o orçamento de "${orcamentoAlvo?.nome ?? ""}"?`}
+        message={`Só o limite deste mês sai. As despesas continuam. ${NA_LIXEIRA}`}
+        onConfirm={() => { if (orcamentoAlvo) deleteItem("budgets", orcamentoAlvo.id); setOrcamentoAlvo(null); }}
+        onCancel={() => setOrcamentoAlvo(null)}
       />
     </motion.div>
   );

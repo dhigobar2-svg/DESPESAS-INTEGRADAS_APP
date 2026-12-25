@@ -13,6 +13,8 @@ import {
   findRecurringDuplicates, sha256Hex, ocorrenciasNoMes, chaveOcorrencia, chaveDaLinha, formatCurrency, formatarReais,
 } from "../lib/utils";
 import { materializar, ocorrenciasPrevistas, type Conta } from "../lib/vencimentos";
+import { nomeItem } from "../lib/lixeira";
+import { CHAVES, type Backup, type Modo } from "../lib/backup";
 import { avisarNoAparelho, renovarInscricao } from "../lib/pushCliente";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -80,11 +82,15 @@ interface DataContextValue {
   /** Igual, para entradas. Data futura = programada: só entra no saldo no dia. */
   lancarEntradas:   (linhas: Income[], modelos: RecurringIncome[], mensagem: string) => void;
   /** Ignora UMA ocorrência de recorrência, sem desligar as próximas. */
-  /** `mensagem` vazia = sem aviso (usado no lote, que avisa uma vez só). */
-  pularOcorrencia:  (conta: Conta, mensagem?: string) => void;
+  pularOcorrencia:  (conta: Conta) => void;
+  /** Vai para a lixeira, com "Desfazer" no aviso. */
   deleteItem:       (table: string, id: string) => Promise<unknown>;
-  /** Exclui várias despesas com um aviso único e um "Desfazer" do lote todo. */
-  excluirVarias:    (ids: string[]) => Promise<void>;
+  /** Exclui várias despesas (previstas inclusive) com um "Desfazer" do lote todo. */
+  excluirVarias:    (contas: Conta[]) => Promise<void>;
+  /** Exclui um cadastro em uso depois de mandar os lançamentos dele para outro. */
+  excluirTransferindo: (table: string, id: string, destino: string) => Promise<boolean>;
+  /** Devolve um item da lixeira. false = não voltou (o motivo já foi avisado). */
+  restaurarDaLixeira:  (table: string, id: string) => Promise<boolean>;
   togglePaid:       (id: string) => void;
   /** Marca várias despesas como pagas de uma vez (seleção em lote). */
   marcarPagas:      (ids: string[], mensagem: string) => void;
@@ -101,7 +107,10 @@ interface DataContextValue {
   saveIncomeType:   (it: IncomeType, isEdit: boolean) => void;
   saveRecurringIncome: (rec: RecurringIncome, isEdit: boolean) => void;
   saveNote:         (note: Note) => void;
-  restoreBackup:    (raw: unknown) => number;
+  /** Tudo o que vai no arquivo de backup, relido do servidor quando dá. */
+  dadosParaBackup:  () => Promise<Partial<Backup>>;
+  /** Restaura no servidor, tudo ou nada. Devolve o motivo quando não deu. */
+  restaurarBackup:  (backup: Backup, modo: Modo) => Promise<string | null>;
   readPhoto:        (file: File) => Promise<string>;
   addToast:         (type: ToastMessage["type"], message: string, action?: ToastMessage["action"]) => void;
   dismissToast:     (id: string) => void;
@@ -193,6 +202,19 @@ const PAYLOAD_FOR_TABLE = Object.fromEntries(
  * exclusão ainda na fila, regravá-la agora seria apagada de novo no flush.
  */
 type ResultadoExclusao = "ok" | "local" | "fila" | "erro";
+
+/** `dados`: linha que o servidor ainda não conhecia, para também ir para a lixeira. */
+interface ExclusaoPendente { table: string; id: string; por?: string; dados?: unknown }
+const lerExclusoes = () => lsGet<ExclusaoPendente[]>("pendingDeletes", []);
+/** Relê a fila antes de gravar: um "Desfazer" no meio do envio não pode ser perdido. */
+const tirarExclusao = (table: string, id: string) => {
+  lsSet("pendingDeletes", lerExclusoes().filter(q => q.table !== table || q.id !== id));
+  pendingNotify?.();
+};
+const pedirExclusao = ({ table, id, ...corpo }: ExclusaoPendente & { transferir_para?: string }) =>
+  apiFetch(`/api/delete/${table}/${encodeURIComponent(id)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo),
+  });
 
 interface PendingStore {
   rows: Partial<Record<PayloadTable, Record<string, unknown>>>;
@@ -337,7 +359,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const recurringAppliedMonth       = useRef<string>("");
   const recurringIncomeAppliedMonth = useRef<string>("");
   const firstSocketConnect    = useRef(true);
-  const fetchDataRef          = useRef<(onSuccess?: () => void) => void>(() => {});
+  const fetchDataRef          = useRef<(onSuccess?: () => void) => Promise<unknown>>(async () => {});
 
   // ── Toast ────────────────────────────────────────────────────────────────────
 
@@ -491,31 +513,28 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // Deletions can't go through /api/sync (which only upserts), so offline deletes
   // are queued and replayed on reconnect.
 
-  const enqueueDelete = useCallback((table: string, id: string) => {
-    const queue = lsGet<{ table: string; id: string }[]>("pendingDeletes", []);
-    if (!queue.some(q => q.table === table && q.id === id)) {
-      queue.push({ table, id });
-      lsSet("pendingDeletes", queue);
+  const enqueueDelete = useCallback((item: ExclusaoPendente) => {
+    const queue = lerExclusoes();
+    if (!queue.some(q => q.table === item.table && q.id === item.id)) {
+      lsSet("pendingDeletes", [...queue, item]);
       pendingNotify?.();
     }
   }, []);
 
   const flushPendingDeletes = useCallback(async () => {
-    const queue = lsGet<{ table: string; id: string }[]>("pendingDeletes", []);
-    if (!queue.length) return;
-    const remaining: { table: string; id: string }[] = [];
-    for (const item of queue) {
+    for (const item of lerExclusoes()) {
+      if (!lerExclusoes().some(q => q.table === item.table && q.id === item.id)) continue; // desfeita agora há pouco
       try {
-        const res = await apiFetch(`/api/delete/${item.table}/${item.id}`, { method: "POST" });
-        // Keep retrying only on server (5xx) errors; 2xx and 4xx are terminal.
-        if (res.status >= 500) remaining.push(item);
-      } catch {
-        remaining.push(item); // network still down — retry next time
-      }
+        const res = await pedirExclusao(item);
+        // Keep retrying on server (5xx) errors and while locked out (401/429);
+        // 2xx and the other 4xx are terminal.
+        if (res.status >= 500 || res.status === 401 || res.status === 429) continue;
+        tirarExclusao(item.table, item.id);
+        // Recusada (cadastro em uso): o item volta na próxima busca, e a pessoa fica sabendo.
+        if (res.status === 409) addToast("error", (await res.json().catch(() => null))?.error ?? "Uma exclusão não pôde ser feita.");
+      } catch { return; } // network still down — retry next time
     }
-    lsSet("pendingDeletes", remaining);
-    pendingNotify?.();
-  }, []);
+  }, [addToast]);
 
   // Record that a recurrence occurrence was deleted so it isn't regenerated.
   const addRecurringSkip = useCallback((recurring_id: string, month: string) => {
@@ -760,7 +779,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         exps = exps.filter(e => !dupeIds.has(e.id));
         for (const id of dupeIds) {
           removePendingRow("expenses", id); // a queued copy must not resurrect
-          enqueueDelete("expenses", id);
+          enqueueDelete({ table: "expenses", id, por: "Limpeza de cópias repetidas" });
         }
         flushPendingDeletes();
       }
@@ -1109,136 +1128,162 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (mensagem) addToast("success", mensagem);
   }, [syncWithServer, addToast]);
 
-  const pularOcorrencia = useCallback((
-    conta: Conta, mensagem = "Esta ocorrência foi ignorada. As próximas continuam.",
-  ) => {
-    const tpl = recurring.find(x => x.id === conta.recurring_id);
-    if (!tpl) return;
-    addRecurringSkip(tpl.id, chaveOcorrencia(tpl, conta.due_date));
-    if (mensagem) addToast("success", mensagem);
-  }, [recurring, addRecurringSkip, addToast]);
+  // Uma lista por tabela do servidor: base da exclusão e da volta de qualquer item.
+  const locais = useRef({
+    expenses: [setExpenses, "expenses"], categories: [setCategories, "categories"], responsibles: [setResponsibles, "responsibles"],
+    budgets: [setBudgets, "budgets"], recurring_expenses: [setRecurring, "recurring"], incomes: [setIncomes, "incomes"],
+    income_types: [setIncomeTypes, "incomeTypes"], recurring_incomes: [setRecurringIncomes, "recurringIncomes"], notes: [setNotes, "notes"],
+  } as unknown as Record<string, [React.Dispatch<React.SetStateAction<{ id: string }[]>>, PayloadTable]>).current;
+  const mudarLocal = useCallback((table: string, f: (l: { id: string }[]) => { id: string }[]) => {
+    const [set, chave] = locais[table];
+    set(prev => { const u = f(prev); lsSet(chave, u); return u; });
+  }, [locais]);
+  const devolverLocal = useCallback((table: string, linhas: { id: string }[]) =>
+    // `filter` antes de juntar: se alguma já voltou (outro aparelho), não entra duas vezes.
+    mudarLocal(table, prev => [...prev.filter(p => !linhas.some(l => l.id === p.id)), ...linhas]), [mudarLocal]);
 
-  // Refs para o "Desfazer" do aviso de exclusão: `deleteItem` é declarado antes
-  // de `saveIncome`, então a chamada passa por aqui em vez de por dependência.
-  const saveExpenseRef = useRef<(e: Expense, isEdit: boolean, msg?: string) => void>(() => {});
-  const saveIncomeRef  = useRef<(i: Income, isEdit: boolean) => void>(() => {});
+  const restaurarDaLixeira = useCallback(async (table: string, id: string): Promise<boolean> => {
+    try {
+      const res = await apiFetch("/api/lixeira/restaurar", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tabela: table, id, por: deviceUser }),
+      });
+      const body = await res.json();
+      if (!res.ok || !body.success) { addToast("error", body.error ?? "Não conseguimos restaurar. Tente de novo."); return false; }
+      for (const a of (body.avisos ?? []) as string[]) addToast("info", a);
+      mutacoes++;
+      await fetchDataRef.current();
+      return true;
+    } catch {
+      addToast("error", "Sem conexão com o servidor. O item continua na Lixeira.");
+      return false;
+    }
+  }, [addToast, deviceUser]);
 
-  const deleteItem = useCallback(async (
-    table: string, id: string, opts: { silencioso?: boolean } = {},
-  ): Promise<ResultadoExclusao> => {
-    const snap = {
-      expenses:     expenses,
-      categories:   categories,
-      responsibles: responsibles,
-      budgets:      budgets,
-      recurring:    recurring,
-      incomes:      incomes,
-      incomeTypes:  incomeTypes,
-      recurringIncomes: recurringIncomes,
-      notes:        notes,
-    };
-    const rollback = () => {
-      setExpenses(snap.expenses);
-      setCategories(snap.categories);
-      setResponsibles(snap.responsibles);
-      setBudgets(snap.budgets);
-      setRecurring(snap.recurring);
-      setIncomes(snap.incomes);
-      setIncomeTypes(snap.incomeTypes);
-      setRecurringIncomes(snap.recurringIncomes);
-      setNotes(snap.notes);
-    };
-
+  /** Tira a linha daqui e manda para a lixeira do servidor. `prevista`: só existia como previsão. */
+  const apagar = useCallback(async (table: string, linha: { id: string }, prevista = false): Promise<ResultadoExclusao> => {
     mutacoes++;
     // A row still waiting to be synced must leave the queue when deleted,
     // otherwise the next flush would resurrect it.
-    const payloadKey = PAYLOAD_FOR_TABLE[table];
-    if (payloadKey) removePendingRow(payloadKey, id);
+    const chave = locais[table][1];
+    const naFila = getPending().rows[chave]?.[linha.id];
+    removePendingRow(chave, linha.id);
+    const item: ExclusaoPendente = { table, id: linha.id, por: deviceUser, dados: naFila ?? (prevista ? linha : undefined) };
 
-    // Guarda a linha para o "Desfazer" do aviso: recriar é só regravá-la com o
-    // mesmo id (o sync é upsert por chave primária).
-    const despesaApagada = table === "expenses" ? expenses.find(e => e.id === id) : undefined;
-    const entradaApagada = table === "incomes"  ? incomes.find(i => i.id === id)  : undefined;
-
-    // Optimistic local removal
+    // Apagar uma ocorrência de recorrência registra o pulo, senão ela seria
+    // gerada de novo na próxima abertura do app.
     if (table === "expenses") {
-      // If this is a recurrence occurrence, record a skip so it isn't regenerated.
-      const target = expenses.find(e => e.id === id);
-      if (target?.recurring_id && target.due_date) {
-        const tpl = recurring.find(r => r.id === target.recurring_id);
-        addRecurringSkip(target.recurring_id,
-          tpl ? chaveDaLinha(target, tpl) : target.due_date.slice(0, 7));
-      }
-      setExpenses(p => { const u = p.filter(e => e.id !== id); lsSet("expenses", u); return u; });
-    } else if (table === "categories") {
-      setCategories(p => { const u = p.filter(c => c.id !== id); lsSet("categories", u); return u; });
-    } else if (table === "responsibles") {
-      setResponsibles(p => { const u = p.filter(r => r.id !== id); lsSet("responsibles", u); return u; });
-    } else if (table === "budgets") {
-      setBudgets(p => { const u = p.filter(b => b.id !== id); lsSet("budgets", u); return u; });
-    } else if (table === "recurring_expenses") {
-      setRecurring(p => { const u = p.filter(r => r.id !== id); lsSet("recurring", u); return u; });
+      const e = linha as Expense, tpl = recurring.find(x => x.id === e.recurring_id);
+      if (e.recurring_id && e.due_date) addRecurringSkip(e.recurring_id, tpl ? chaveDaLinha(e, tpl) : e.due_date.slice(0, 7));
     } else if (table === "incomes") {
-      // Igual às despesas: apagar uma ocorrência de recorrência registra o pulo
-      // do mês, senão ela seria gerada de novo na próxima abertura do app.
-      const alvo = incomes.find(i => i.id === id);
-      if (alvo?.recurring_income_id && alvo.date) {
-        const tpl = recurringIncomes.find(r => r.id === alvo.recurring_income_id);
-        addRecurringSkip(alvo.recurring_income_id,
-          tpl ? chaveOcorrencia(tpl, alvo.date) : alvo.date.slice(0, 7));
-      }
-      setIncomes(p => { const u = p.filter(i => i.id !== id); lsSet("incomes", u); return u; });
-    } else if (table === "income_types") {
-      setIncomeTypes(p => { const u = p.filter(it => it.id !== id); lsSet("incomeTypes", u); return u; });
-    } else if (table === "recurring_incomes") {
-      setRecurringIncomes(p => { const u = p.filter(r => r.id !== id); lsSet("recurringIncomes", u); return u; });
-    } else if (table === "notes") {
-      setNotes(p => { const u = p.filter(n => n.id !== id); lsSet("notes", u); return u; });
+      const i = linha as Income, tpl = recurringIncomes.find(x => x.id === i.recurring_income_id);
+      if (i.recurring_income_id && i.date) addRecurringSkip(i.recurring_income_id, tpl ? chaveOcorrencia(tpl, i.date) : i.date.slice(0, 7));
     }
+    mudarLocal(table, prev => prev.filter(l => l.id !== linha.id));
 
-    if (!navigator.onLine) {
-      enqueueDelete(table, id);
-      if (!opts.silencioso) addToast("info", "Exclusão salva localmente. Será sincronizada ao reconectar.");
-      return "fila";
-    }
-
+    if (!navigator.onLine) { enqueueDelete(item); return "fila"; }
     try {
-      const res = await apiFetch(`/api/delete/${table}/${id}`, { method: "POST" });
+      const res = await pedirExclusao(item);
       // Como no envio: um 200 com HTML é o fallback do SPA, não uma exclusão.
-      let body: { error?: string } | null = null;
-      try { body = await res.json(); } catch { /* non-JSON */ }
-
-      if (res.ok && body && typeof body === "object" && !body.error) {
-        setServerReachable(true);
-        if (!opts.silencioso) {
-          const desfazer = despesaApagada
-            ? { label: "Desfazer", run: () => saveExpenseRef.current(despesaApagada, false, "Exclusão desfeita.") }
-            : entradaApagada
-            ? { label: "Desfazer", run: () => saveIncomeRef.current(entradaApagada, false) }
-            : undefined;
-          addToast("success", "Item excluído.", desfazer);
-        }
-        return "ok";
-      }
+      const body = await res.json().catch(() => null) as { error?: string } | null;
+      if (res.ok && body && !body.error) { setServerReachable(true); return "ok"; }
+      if (res.status >= 500) { enqueueDelete(item); return "fila"; }
       if (body?.error) {
         // Rejeição real da aplicação (ex.: categoria em uso) → desfaz.
         setServerReachable(true);
-        rollback();
+        devolverLocal(table, [linha]);
+        if (naFila) syncWithServer({ [chave]: [linha] });
         addToast("error", body.error);
         return "erro";
       }
-      // Sem resposta útil da API → não há backend nesta URL (modo local):
-      // mantém a exclusão local em vez de falhar na cara do usuário.
+      // Sem resposta útil da API → não há backend nesta URL (modo local).
       setServerReachable(false);
       return "local";
     } catch {
       // Network error: the request may or may not have reached the server.
-      // Queue it for retry on reconnect (re-deleting is idempotent) and keep the
-      // optimistic removal so the UI stays consistent with the user's intent.
-      enqueueDelete(table, id);
+      // Queue it for retry on reconnect (re-deleting is idempotent).
+      enqueueDelete(item);
       return "fila";
     }
-  }, [expenses, categories, responsibles, budgets, recurring, incomes, incomeTypes, recurringIncomes, notes, enqueueDelete, addRecurringSkip, addToast]);
+  }, [locais, deviceUser, recurring, recurringIncomes, addRecurringSkip, mudarLocal, devolverLocal, enqueueDelete, syncWithServer, addToast]);
+
+  /** "Desfazer" do aviso: vale também sem internet, enquanto a exclusão espera na fila. */
+  const desfazer = useCallback(async (table: string, linhas: { id: string }[], resultado: ResultadoExclusao[]) => {
+    mutacoes++;
+    devolverLocal(table, linhas);
+    const regravar: { id: string }[] = [];
+    let restauradas = 0;
+    for (const [i, l] of linhas.entries()) {
+      tirarExclusao(table, l.id);
+      // Já está na lixeira do servidor: volta de lá, exatamente como era.
+      const ok = resultado[i] === "ok" && navigator.onLine && await apiFetch("/api/lixeira/restaurar", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tabela: table, id: l.id, por: deviceUser }),
+      }).then(async res => res.ok && !!(await res.json()).success).catch(() => false);
+      if (ok) restauradas++; else regravar.push(l);
+    }
+    mutacoes++;
+    if (regravar.length) await syncWithServer({ [locais[table][1]]: regravar });
+    if (restauradas) fetchDataRef.current();
+    addToast("success", linhas.length === 1 ? "Exclusão desfeita." : `${linhas.length} itens de volta.`);
+  }, [devolverLocal, syncWithServer, locais, deviceUser, addToast]);
+
+  const avisarExclusao = useCallback((table: string, linhas: { id: string }[], resultado: ResultadoExclusao[], mensagem?: string) => {
+    const saiu = linhas.filter((_, i) => resultado[i] !== "erro"), r = resultado.filter(x => x !== "erro");
+    if (!saiu.length) return; // todas recusadas: `apagar` já avisou
+    const nome = saiu.length === 1 ? `"${nomeItem(table, saiu[0] as unknown as Record<string, unknown>)}"` : `${saiu.length} itens`;
+    addToast("success", mensagem ?? (r.every(x => x === "ok")
+      ? `${nome} ${saiu.length === 1 ? "foi" : "foram"} para a lixeira.`
+      : `${nome} ${saiu.length === 1 ? "saiu" : "saíram"} deste aparelho. A exclusão chega aos outros quando a conexão voltar.`),
+      { label: "Desfazer", run: () => { desfazer(table, saiu, r); } });
+  }, [addToast, desfazer]);
+
+  const deleteItem = useCallback(async (table: string, id: string) => {
+    const lista = ({ expenses, categories, responsibles, budgets, recurring_expenses: recurring, incomes, income_types: incomeTypes,
+      recurring_incomes: recurringIncomes, notes } as Record<string, { id: string }[]>)[table];
+    const linha = lista?.find(l => l.id === id);
+    if (linha) avisarExclusao(table, [linha], [await apagar(table, linha)]);
+  }, [expenses, categories, responsibles, budgets, recurring, incomes, incomeTypes, recurringIncomes, notes, apagar, avisarExclusao]);
+
+  // Exclusão em lote: um aviso só, com um "Desfazer" para o conjunto inteiro.
+  const excluirVarias = useCallback(async (contas: Conta[]) => {
+    const linhas = contas.map(c => materializar(c)), resultado: ResultadoExclusao[] = [];
+    for (const [i, l] of linhas.entries()) resultado.push(await apagar("expenses", l, contas[i].isVirtual));
+    avisarExclusao("expenses", linhas, resultado);
+  }, [apagar, avisarExclusao]);
+
+  // Ignorar uma previsão também passa pela lixeira: volta como despesa a pagar.
+  const pularOcorrencia = useCallback(async (conta: Conta) => {
+    const linha = materializar(conta);
+    avisarExclusao("expenses", [linha], [await apagar("expenses", linha, true)],
+      `"${nomeItem("expenses", linha as unknown as Record<string, unknown>)}" foi ignorada só nesta data. As próximas continuam.`);
+  }, [apagar, avisarExclusao]);
+
+  /** Manda o que está parado na fila. false = ainda há algo por enviar. */
+  const esvaziarFila = useCallback(async () => {
+    if (!navigator.onLine) return false;
+    await flushPendingDeletes();
+    await flushPending();
+    return countPendingChanges() === 0;
+  }, [flushPendingDeletes, flushPending]);
+
+  const excluirTransferindo = useCallback(async (table: string, id: string, destino: string): Promise<boolean> => {
+    if (!(await esvaziarFila())) {
+      addToast("error", "Para transferir, é preciso estar com internet e sem alterações a enviar. Nada foi excluído.");
+      return false;
+    }
+    try {
+      const res = await pedirExclusao({ table, id, por: deviceUser, transferir_para: destino });
+      const body = await res.json();
+      if (!res.ok || body.error) { addToast("error", body.error ?? "Não conseguimos excluir. Tente de novo."); return false; }
+      mutacoes++;
+      await fetchDataRef.current();
+      addToast("success", "Lançamentos transferidos. O cadastro foi para a lixeira.",
+        { label: "Desfazer", run: () => { restaurarDaLixeira(table, id).then(ok => { if (ok) addToast("success", "Tudo voltou como estava."); }); } });
+      return true;
+    } catch {
+      addToast("error", "A conexão caiu. Confira em Configurações se o cadastro ainda está lá antes de tentar de novo.");
+      return false;
+    }
+  }, [esvaziarFila, deviceUser, restaurarDaLixeira, addToast]);
 
   const togglePaid = useCallback((id: string) => {
     // Compute the toggled row outside the updater: side effects inside a state
@@ -1254,47 +1299,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     syncWithServer({ expenses: [changed] });
     addToast("success", changed.paid ? "Pagamento registrado!" : "Despesa marcada como pendente.");
   }, [expenses, syncWithServer, addToast]);
-
-  // Devolve ao app despesas que tinham sido excluídas. Regravar com o MESMO id
-  // basta: o sync é upsert por chave primária, então a linha volta no lugar de
-  // onde saiu, sem duplicar. Vai tudo num envio só.
-  const restaurarDespesas = useCallback((linhas: Expense[]) => {
-    if (!linhas.length) return;
-    const porId = new Map(linhas.map(l => [l.id, l]));
-    setExpenses(prev => {
-      // `filter` antes de concatenar: se alguma já tiver voltado (outro
-      // aparelho, refetch no meio), não entra duas vezes.
-      const updated = [...prev.filter(e => !porId.has(e.id)), ...linhas];
-      lsSet("expenses", updated);
-      return updated;
-    });
-    syncWithServer({ expenses: linhas });
-    addToast("success", linhas.length === 1
-      ? "Exclusão desfeita."
-      : `${linhas.length} despesas restauradas.`);
-  }, [syncWithServer, addToast]);
-
-  // Exclusão em lote: um aviso só, com um "Desfazer" para o conjunto inteiro —
-  // em vez de N avisos empilhados, cada um desfazendo a sua linha.
-  const excluirVarias = useCallback(async (ids: string[]) => {
-    const apagadas = expenses.filter(e => ids.includes(e.id));
-    if (!apagadas.length) return;
-
-    const resultados: ResultadoExclusao[] = [];
-    for (const id of ids) resultados.push(await deleteItem("expenses", id, { silencioso: true }));
-
-    const removidas = resultados.filter(r => r !== "erro").length;
-    if (!removidas) return; // todas recusadas: o próprio deleteItem já avisou
-
-    // Só oferece desfazer quando nenhuma exclusão ficou pendente na fila:
-    // regravar agora uma linha cuja exclusão ainda vai sair a apagaria de novo.
-    const podeDesfazer = resultados.every(r => r === "ok" || r === "local");
-    const voltar = apagadas.filter((_, i) => resultados[i] !== "erro");
-
-    addToast("success",
-      removidas === 1 ? "Despesa excluída." : `${removidas} despesas excluídas.`,
-      podeDesfazer ? { label: "Desfazer", run: () => restaurarDespesas(voltar) } : undefined);
-  }, [expenses, deleteItem, addToast, restaurarDespesas]);
 
   // Marcar várias de uma vez manda um único envio, em vez de um POST por linha
   // (a fila continua sendo por linha, mas o flush sai junto).
@@ -1312,8 +1316,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     syncWithServer({ expenses: alterados });
     if (mensagem) addToast("success", mensagem);
   }, [expenses, syncWithServer, addToast]);
-
-  saveExpenseRef.current = saveExpense;
 
   const saveProfile = useCallback(async (p: UserProfile) => {
     setProfile(p);
@@ -1392,8 +1394,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
       : isEdit ? "Entrada atualizada!" : "Entrada adicionada!");
   }, [syncWithServer, addToast]);
 
-  saveIncomeRef.current = saveIncome;
-
   const saveIncomeType = useCallback((it: IncomeType, isEdit: boolean) => {
     setIncomeTypes(prev => {
       const updated = isEdit
@@ -1419,61 +1419,36 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [syncWithServer, addToast]);
 
   // ── Backup restore ────────────────────────────────────────────────────────────
-  // Merges a previously exported JSON backup into the current data (upsert by
-  // id — nothing is deleted) and queues everything for sync with the server.
-  // Returns how many rows were imported; -1 means the file is not a backup.
-  const restoreBackup = useCallback((raw: unknown): number => {
-    if (!raw || typeof raw !== "object") return -1;
-    const data = raw as Record<string, unknown>;
-    const cleanList = <T extends { id: string }>(v: unknown): T[] =>
-      Array.isArray(v)
-        ? v.filter((i): i is T => !!i && typeof i === "object" && typeof (i as { id?: unknown }).id === "string")
-        : [];
-
-    const payload: SyncData = {
-      expenses:         cleanList<Expense>(data.expenses),
-      categories:       cleanList<Category>(data.categories),
-      responsibles:     cleanList<Responsible>(data.responsibles),
-      budgets:          cleanList<Budget>(data.budgets),
-      recurring:        cleanList<RecurringExpense>(data.recurring),
-      incomes:          cleanList<Income>(data.incomes),
-      incomeTypes:      cleanList<IncomeType>(data.incomeTypes),
-      recurringIncomes: cleanList<RecurringIncome>(data.recurringIncomes),
-      recurringSkips:   cleanList<RecurringSkip>(data.recurringSkips),
-      notes:            cleanList<Note>(data.notes),
-    };
-    const prof = data.profile as UserProfile | undefined;
-    const hasProfile = !!prof && typeof prof === "object" && typeof prof.name === "string";
-
-    const total = PAYLOAD_TABLES.reduce((s, t) => s + ((payload[t] as unknown[])?.length ?? 0), 0);
-    if (total === 0 && !hasProfile) return 0;
-
-    const merge = <T extends { id: string }>(prev: T[], incoming: T[]): T[] => {
-      if (!incoming.length) return prev;
-      const map = new Map(prev.map(i => [i.id, i] as const));
-      for (const item of incoming) map.set(item.id, item);
-      return [...map.values()];
-    };
-
-    setExpenses(p =>         { const u = merge(p, payload.expenses!);         lsSet("expenses", u);         return u; });
-    setCategories(p =>       { const u = merge(p, payload.categories!);       lsSet("categories", u);       return u; });
-    setResponsibles(p =>     { const u = merge(p, payload.responsibles!);     lsSet("responsibles", u);     return u; });
-    setBudgets(p =>          { const u = merge(p, payload.budgets!);          lsSet("budgets", u);          return u; });
-    setRecurring(p =>        { const u = merge(p, payload.recurring!);        lsSet("recurring", u);        return u; });
-    setIncomes(p =>          { const u = merge(p, payload.incomes!);          lsSet("incomes", u);          return u; });
-    setIncomeTypes(p =>      { const u = merge(p, payload.incomeTypes!);      lsSet("incomeTypes", u);      return u; });
-    setRecurringIncomes(p => { const u = merge(p, payload.recurringIncomes!); lsSet("recurringIncomes", u); return u; });
-    setRecurringSkips(p =>   { const u = merge(p, payload.recurringSkips!);   lsSet("recurringSkips", u);   return u; });
-    setNotes(p =>            { const u = merge(p, payload.notes!);            lsSet("notes", u);            return u; });
-    if (hasProfile) {
-      payload.profile = prof;
-      setProfile(prof!);
-      lsSet("profile", prof);
+  // Quem aplica é o servidor, numa transação: ou entra tudo, ou nada muda. Antes
+  // ele guarda o estado atual, que pode ser devolvido por este mesmo caminho.
+  const dadosParaBackup = useCallback(async (): Promise<Partial<Backup>> => {
+    // Direto do servidor: o que outro aparelho lançou há segundos também entra.
+    if (await esvaziarFila()) {
+      try {
+        const res = await apiFetch("/api/data");
+        const d = await res.json();
+        if (res.ok && Array.isArray(d.expenses)) return Object.fromEntries([...CHAVES, "profile"].map(k => [k, d[k]]));
+      } catch { /* sem servidor agora: segue com o que está no aparelho */ }
     }
+    return { profile, expenses, categories, responsibles, budgets, recurring, incomes, incomeTypes, recurringIncomes, recurringSkips, notes } as unknown as Partial<Backup>;
+  }, [esvaziarFila, profile, expenses, categories, responsibles, budgets, recurring, incomes, incomeTypes, recurringIncomes, recurringSkips, notes]);
 
-    syncWithServer(payload);
-    return total;
-  }, [syncWithServer]);
+  const restaurarBackup = useCallback(async (backup: Backup, modo: Modo): Promise<string | null> => {
+    if (!navigator.onLine) return "Você está sem internet. Nada foi alterado.";
+    if (!(await esvaziarFila())) return "Há alterações deste aparelho ainda por enviar. Espere o aviso \"a enviar\" sumir e tente de novo. Nada foi alterado.";
+    try {
+      const res = await apiFetch("/api/restaurar", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ backup, modo, por: deviceUser }),
+      });
+      const body = await res.json();
+      if (!res.ok || !body.success) return body.error ?? "Não conseguimos restaurar. Nada foi alterado.";
+      mutacoes++;
+      await fetchDataRef.current();
+      return null;
+    } catch {
+      return "A conexão caiu antes da resposta. A restauração entra inteira ou não entra: confira os números antes de tentar de novo.";
+    }
+  }, [esvaziarFila, deviceUser]);
 
   const saveNote = useCallback((note: Note) => {
     setNotes(prev => {
@@ -1510,9 +1485,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     pendingCount, toasts,
     valoresOcultos, alternarValores, moeda, reais,
     estadoDados, demorando, atualizadoEm, recarregar,
-    saveExpense, lancarDespesas, lancarEntradas, pularOcorrencia, deleteItem, excluirVarias, togglePaid, marcarPagas, forceSync, signIn, signOut, saveProfile,
+    saveExpense, lancarDespesas, lancarEntradas, pularOcorrencia, deleteItem, excluirVarias, excluirTransferindo, restaurarDaLixeira, togglePaid, marcarPagas, forceSync, signIn, signOut, saveProfile,
     saveCategory, saveResponsible, saveBudget, saveRecurring,
-    saveIncome, saveIncomeType, saveRecurringIncome, saveNote, restoreBackup,
+    saveIncome, saveIncomeType, saveRecurringIncome, saveNote, dadosParaBackup, restaurarBackup,
     readPhoto, addToast, dismissToast,
   };
 

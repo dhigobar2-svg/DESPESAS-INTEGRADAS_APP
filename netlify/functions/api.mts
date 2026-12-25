@@ -8,9 +8,10 @@
 // a atualizar por polling em vez de escutar `data_updated`.
 import { getDatabase } from "@netlify/database";
 import { getStore } from "@netlify/blobs";
-import { STORE_BACKUPS, montarBackup } from "./backup-diario.mts";
+import { STORE_BACKUPS } from "./backup-diario.mts";
 import { SCHEMA } from "../database/schema.mjs";
 import { rotaPush } from "../../src/server/push.ts";
+import { COLUNAS as ALLOWED_COLUMNS, marcarVivas, montarBackup, rotaDados, type Banco } from "../../src/server/dados.ts";
 import { repoPostgres } from "../../src/server/push-postgres.ts";
 
 // Interface mínima de `pg` que usamos. Declarada aqui (em vez de importar os
@@ -30,29 +31,9 @@ export interface DbPool {
 // aqui também, então a API funciona mesmo num deploy que pule o build.
 
 
-// Colunas permitidas por tabela — a mesma whitelist do server.ts, e a única
-// coisa que impede injeção de SQL via nomes de coluna vindos do cliente.
-const ALLOWED_COLUMNS: Record<string, string[]> = {
-  expenses:           ["id", "category_id", "description", "date", "due_date", "value", "responsible_id", "paid", "notes", "created_by", "recurring_id", "installment_id", "installment_no", "installment_total", "updated_at"],
-  categories:         ["id", "name", "color", "updated_at"],
-  responsibles:       ["id", "name", "photo", "updated_at"],
-  budgets:            ["id", "category_id", "month", "limit_value", "updated_at"],
-  recurring_expenses: ["id", "category_id", "description", "value", "responsible_id", "day_of_month", "active", "frequency", "interval_n", "start_date", "updated_at"],
-  incomes:            ["id", "description", "value", "date", "type", "responsible_id", "notes", "recurring", "recurring_income_id", "created_by", "updated_at"],
-  income_types:       ["id", "name", "color", "updated_at"],
-  recurring_incomes:  ["id", "description", "value", "type", "responsible_id", "day_of_month", "active", "frequency", "interval_n", "start_date", "updated_at"],
-  recurring_skips:    ["id", "recurring_id", "month"],
-  notes:              ["id", "title", "content", "updated_at"],
-};
-
 // Tabelas com controle de versão por linha (o mesmo conjunto do server.ts).
 // `recurring_skips` fica de fora: é marcador imutável, nunca conflita.
 const VERSIONED_TABLES = new Set(Object.keys(ALLOWED_COLUMNS).filter((t) => t !== "recurring_skips"));
-
-const VALID_DELETE_TABLES = [
-  "expenses", "categories", "responsibles", "budgets", "recurring_expenses",
-  "incomes", "income_types", "recurring_incomes", "notes",
-];
 
 // Chave do payload de /api/sync → tabela no banco.
 const TABLE_FOR_PAYLOAD: Record<string, string> = {
@@ -147,6 +128,25 @@ async function syncItems(client: DbClient, table: string, items: unknown[]): Pro
   return conflitos;
 }
 
+/** Este Postgres no formato que `src/server/dados.ts` usa. */
+export const bancoPostgres = (p: DbPool): Banco => ({
+  q: async (sql, params) => (await p.query(sql, params)).rows,
+  async tx(f, foto) {
+    const client = await p.connect();
+    try {
+      await client.query(foto ? "BEGIN ISOLATION LEVEL REPEATABLE READ" : "BEGIN");
+      const r = await f(async (sql, params) => (await client.query(sql, params)).rows);
+      await client.query("COMMIT");
+      return r;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  },
+});
+
 // ─── Handlers ─────────────────────────────────────────────────────────────────
 
 async function getData(p: DbPool) {
@@ -197,7 +197,10 @@ async function postSync(p: DbPool, req: Request) {
       const items = body[key];
       if (Array.isArray(items) && items.length) {
         const table = TABLE_FOR_PAYLOAD[key];
-        for (const id of await syncItems(client, table, items)) conflicts.push({ table, id });
+        const recusados = await syncItems(client, table, items);
+        for (const id of recusados) conflicts.push({ table, id });
+        await marcarVivas(async (sql, params) => (await client.query(sql, params)).rows, table,
+          items.map((i: { id: string }) => i.id).filter((id) => !recusados.includes(id)));
       }
     }
 
@@ -223,37 +226,6 @@ async function postSync(p: DbPool, req: Request) {
     return json({ error: "Erro ao sincronizar dados." }, 500);
   } finally {
     client.release();
-  }
-}
-
-async function handleDelete(p: DbPool, table: string, id: string) {
-  if (!VALID_DELETE_TABLES.includes(table)) {
-    return json({ error: "Tabela inválida." }, 400);
-  }
-
-  // Não deixa excluir categoria/responsável ainda usado por uma despesa — o
-  // usuário não pode ficar com dados órfãos sem perceber.
-  const COLUNA_EM_USO: Record<string, { column: string; msg: string }> = {
-    categories:   { column: "category_id",    msg: "Não é possível excluir: categoria está sendo usada em uma despesa." },
-    responsibles: { column: "responsible_id", msg: "Não é possível excluir: responsável está sendo usado em uma despesa." },
-  };
-  const guarda = COLUNA_EM_USO[table];
-  if (guarda) {
-    // `rows.length` e não `rowCount`: nem todo driver preenche o contador, e um
-    // undefined aqui deixaria passar uma exclusão que devia ser bloqueada.
-    const inUse = await p.query(`SELECT 1 FROM expenses WHERE ${guarda.column} = $1 LIMIT 1`, [id]);
-    if (inUse.rows.length) return json({ error: guarda.msg }, 400);
-  }
-
-  try {
-    await p.query(`DELETE FROM "${table}" WHERE id = $1`, [id]);
-    return json({ success: true });
-  } catch (err: unknown) {
-    if ((err as { code?: string })?.code === "23503") {
-      return json({ error: "Não é possível excluir: item está sendo usado em uma despesa." }, 400);
-    }
-    console.error("Delete error:", err);
-    return json({ error: "Erro ao excluir item." }, 500);
   }
 }
 
@@ -296,7 +268,7 @@ async function baixarBackup(chave: string) {
 
 /** Gera um backup na hora (botão "fazer agora" nas Configurações). */
 async function backupAgora(p: DbPool) {
-  const backup = await montarBackup(p as unknown as { query(t: string): Promise<{ rows: Record<string, unknown>[] }> });
+  const backup = await montarBackup(bancoPostgres(p).q, "backup-automatico");
   const store = getStore(STORE_BACKUPS);
   const chave = `backup-${new Date().toISOString().slice(0, 10)}.json`;
   await store.setJSON(chave, backup);
@@ -414,12 +386,10 @@ export async function handleRequest(p: DbPool, req: Request): Promise<Response> 
     const bkp = path.match(/^\/backups\/(.+)$/);
     if (req.method === "GET" && bkp) return await baixarBackup(decodeURIComponent(bkp[1]));
 
-    // POST /delete/:tabela/:id (usado pelo frontend) e DELETE /:tabela/:id.
-    const del = path.match(/^\/delete\/([^/]+)\/(.+)$/);
-    if (req.method === "POST" && del) return await handleDelete(p, del[1], decodeURIComponent(del[2]));
-
-    const direct = path.match(/^\/([^/]+)\/(.+)$/);
-    if (req.method === "DELETE" && direct) return await handleDelete(p, direct[1], decodeURIComponent(direct[2]));
+    // Exclusão, lixeira, cópias e restauração: mesmo código do server.ts.
+    const corpo = req.method === "GET" ? {} : await req.json().catch(() => ({})) ?? {};
+    const r = await rotaDados(bancoPostgres(p), req.method, path, corpo as Record<string, unknown>);
+    if (r) return json(r.corpo, r.status);
 
     return json({ error: "Rota não encontrada." }, 404);
   } catch (err) {

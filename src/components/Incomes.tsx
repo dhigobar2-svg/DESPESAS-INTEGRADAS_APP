@@ -9,6 +9,7 @@ import {
 import { useData } from "../context/DataContext";
 import { cn, buildSkipSet } from "../lib/utils";
 import { Income } from "../types";
+import { NA_LIXEIRA } from "../lib/lixeira";
 import ConfirmModal from "./ConfirmModal";
 import MultiSelect from "./MultiSelect";
 import IncomeModal from "./IncomeModal";
@@ -128,7 +129,7 @@ export default function Incomes() {
   const openEdit = ({ isVirtual: _v, ...inc }: IncomeRow) => { setEditingIncome(inc); setShowModal(true); };
   const closeModal = () => { setShowModal(false); setEditingIncome(null); };
 
-  const confirmLabel = incomes.find(i => i.id === confirmId)?.description ?? "";
+  const alvo = incomes.find(i => i.id === confirmId);
 
   // Excluir uma ocorrência prevista = parar a recorrência (a linha ainda não
   // existe para ser apagada). Mesmo comportamento da tela de vencimentos.
@@ -358,6 +359,8 @@ export default function Incomes() {
 
       <ConfirmModal
         open={!!virtualConfirmId}
+        title="Parar de repetir?"
+        confirmLabel="Parar"
         message={`"${virtualToStop?.description ?? ""}" deixará de ser lançada automaticamente nos próximos meses. Os lançamentos já feitos não são afetados.`}
         onConfirm={stopRecurring}
         onCancel={() => setVirtualConfirmId(null)}
@@ -365,7 +368,8 @@ export default function Incomes() {
 
       <ConfirmModal
         open={!!confirmId}
-        message={`Excluir "${confirmLabel}"? Logo depois aparece um aviso com a opção de desfazer.`}
+        title={`Excluir "${alvo?.description ?? ""}"?`}
+        message={`${alvo ? `Entrada de ${reais(alvo.value)} em ${alvo.date.split("-").reverse().join("/")}. ` : ""}${NA_LIXEIRA}`}
         onConfirm={() => { if (confirmId) deleteItem("incomes", confirmId); setConfirmId(null); }}
         onCancel={() => setConfirmId(null)}
       />

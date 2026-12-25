@@ -40,7 +40,7 @@ export default function ConfirmModal({
             <div className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-4 ${danger ? "bg-red-100" : "bg-emerald-100"}`}>
               <AlertTriangle size={28} className={danger ? "text-red-600" : "text-emerald-600"} />
             </div>
-            <h2 className="text-lg font-black tracking-tight mb-2">{title}</h2>
+            <h2 className="text-lg font-black tracking-tight mb-2 break-words">{title}</h2>
             <p className="text-sm text-slate-500 mb-8">{message}</p>
             <div className="flex gap-3">
               <button

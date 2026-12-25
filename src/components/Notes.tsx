@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { Trash2, NotebookPen, Search, ChevronLeft } from "lucide-react";
 import { useData } from "../context/DataContext";
 import { generateId } from "../lib/utils";
+import { NA_LIXEIRA } from "../lib/lixeira";
 import { Note } from "../types";
 import LancamentoRapido, { BotoesRapidos, type EntradaRapida } from "./LancamentoRapido";
 
@@ -306,8 +307,8 @@ export default function Notes() {
                   <Trash2 size={18} className="text-red-500" />
                 </div>
                 <div>
-                  <p className="text-sm font-black text-slate-800">Excluir nota?</p>
-                  <p className="text-xs text-slate-500 mt-0.5">Esta ação não pode ser desfeita.</p>
+                  <p className="text-sm font-black text-slate-800 break-words">Excluir "{notes.find(n => n.id === confirmId)?.title || "nota sem título"}"?</p>
+                  <p className="text-xs text-slate-500 mt-0.5">{NA_LIXEIRA}</p>
                 </div>
               </div>
               <div className="flex gap-3">

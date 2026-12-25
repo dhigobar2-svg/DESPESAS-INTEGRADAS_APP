@@ -132,7 +132,7 @@ npm run icons     # Regenerate the PWA icons in public/icons/
 |---|---|---|
 | `GET` | `/api/data` | Returns all data: `{ expenses, categories, responsibles, profile, budgets, recurring, incomes, incomeTypes, recurringIncomes, recurringSkips, notes }` |
 | `POST` | `/api/sync` | Upserts (`INSERT … ON CONFLICT DO UPDATE`) any subset of tables; columns are whitelisted per table AND resolved **per item** (items in one batch may have different key sets). Emits `data_updated`. |
-| `DELETE` | `/api/:table/:id` | Deletes a row (tables whitelisted; categories/responsibles in use by an expense are rejected with HTTP 400 + pt-BR message) |
+| `DELETE` | `/api/:table/:id` | Moves the row to `lixeira`. Body `{ por, dados?, transferir_para? }`. Categories, responsibles and income types in use answer HTTP 409 `{ error, usos }` unless `transferir_para` is given |
 | `POST` | `/api/delete/:table/:id` | Same as DELETE — fallback for environments that block the DELETE method (this is what the frontend uses) |
 
 ### Socket.IO Events
@@ -323,15 +323,11 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
   edited) and warns while the value is typed. It never blocks the save.
 - **Bulk actions** in `ExpenseList`: checkbox column + a bar with "marcar pagas"
   (via `marcarPagas`, one batch) and "excluir selecionadas" (via `excluirVarias`,
-  which deletes silently row by row and then shows a *single* toast whose undo
-  restores the whole batch in one sync).
+  which takes real and previstas alike and shows a *single* toast whose undo
+  restores the whole batch).
 - **Undo delete**: `addToast(type, message, { label, run })` renders an action
-  button in the toast; `deleteItem` captures the removed expense/income and the
-  undo re-saves it with the same id (sync is an upsert, so it lands back where it
-  was). Toasts with an action live 9 s instead of 4.5 s. `deleteItem` returns a
-  `ResultadoExclusao` (`ok` | `local` | `fila` | `erro`) and takes
-  `{ silencioso }`; **undo is only offered for `ok`/`local`** — re-saving a row
-  whose delete is still queued would just be deleted again on the next flush.
+  button in the toast; toasts with an action live 9 s instead of 4.5 s. Every
+  deletion offers it, offline included. See "Lixeira, transferência e backup".
 - **"Quem usa este aparelho"** is asked once, right after the lock screen
   (`QuemUsa.tsx`, gated by `device_user_asked` in localStorage) — answering is
   optional. The name lives in localStorage (`device_user`) and is **never
@@ -442,10 +438,32 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
 - On mount and network failure, state falls back to localStorage (offline mode); when
   online but `/api/*` is unreachable (static hosting), the app runs in **local-only
   mode** (`serverReachable === false`) with a header banner.
-- Optimistic updates with rollback snapshots for deletes; app-level server rejections
-  (JSON `{error}`) roll back and toast, missing-backend responses switch to local-only.
-- `restoreBackup(raw)` merges an exported JSON backup (upsert by id, never deletes)
-  and queues everything for sync. Export/restore UI lives in Settings.
+- App-level rejections (JSON `{error}`) put the row back and toast; missing-backend
+  responses switch to local-only.
+
+### Lixeira, transferência e backup
+
+- **Nada é apagado de vez no toque.** `src/server/dados.ts` (usado pelos dois backends)
+  move a linha para a tabela `lixeira` por `DIAS_LIXEIRA` (30) dias, com quem excluiu e
+  quem restaurou. `COLUNAS` nesse arquivo é a única lista de colunas graváveis.
+- No cliente, toda exclusão passa por `apagar` + `avisarExclusao` (DataContext), que dá o
+  "Desfazer". Linha que o servidor ainda não conhecia (na fila, ou previsão ignorada) vai
+  em `dados`, senão não chegaria à lixeira. Offline, "Desfazer" tira da fila `pendingDeletes`.
+- Linha regravada pelo sync sai da lixeira sozinha (`marcarVivas`).
+- Categoria, responsável e tipo de entrada **em uso** respondem 409; só saem com
+  `transferir_para`. O vínculo antigo fica guardado, e restaurar o cadastro desfaz a
+  transferência. Quem aponta para quem: `USOS` em `src/lib/lixeira.ts`.
+- Rotas: `POST /api/delete/:tabela/:id`, `GET /api/lixeira`, `POST /api/lixeira/restaurar`,
+  `GET /api/copias[/:id]`, `POST /api/restaurar`.
+- **Backup** (`src/lib/backup.ts`, `BackupConfig.tsx`): o arquivo sai sempre cifrado
+  (PBKDF2 + AES-256-GCM) e relido do servidor na hora (`dadosParaBackup`). Os antigos, sem
+  senha, continuam abrindo. Restaurar exige validação, prévia e confirmação; roda em **uma
+  transação**, que antes grava o estado atual em `copias_seguranca` (5 últimas).
+- As sementes de categoria e tipo de entrada só entram com a tabela vazia; senão a padrão
+  excluída voltaria a cada partida.
+- Testes: `src/server/dados.test.ts` roda os mesmos cenários em Postgres (PGlite) e no
+  `server.ts` real com SQLite.
+
 - Photos are compressed client-side (`compressImage`, max 300 px, JPEG 0.75) before
   being stored as base64. JSON body limit for sync is `10mb`.
 

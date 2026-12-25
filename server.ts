@@ -6,6 +6,7 @@ import Database from "better-sqlite3";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createHash, timingSafeEqual } from "crypto";
+import { COLUNAS as ALLOWED_COLUMNS, marcarVivas, montarBackup, rotaDados, type Banco, type Q } from "./src/server/dados.ts";
 import { enviarAvisos, hojeEmBrasilia, horaEmBrasilia, rotaPush, type RepoPush } from "./src/server/push.ts";
 import { mkdirSync, writeFileSync, readdirSync, readFileSync, unlinkSync } from "fs";
 
@@ -136,18 +137,19 @@ db.exec(`
     month TEXT NOT NULL
   );
 
-  INSERT OR IGNORE INTO categories (id, name, color) VALUES
+  -- Só em tabela vazia: senão uma categoria padrão excluída voltava a cada início.
+  INSERT OR IGNORE INTO categories (id, name, color) SELECT * FROM (VALUES
     ('1', 'Alimentação', '#ef4444'),
     ('2', 'Transporte', '#3b82f6'),
     ('3', 'Lazer', '#10b981'),
-    ('4', 'Moradia', '#f59e0b');
+    ('4', 'Moradia', '#f59e0b')) WHERE NOT EXISTS (SELECT 1 FROM categories);
 
   INSERT OR IGNORE INTO user_profile (id, name) VALUES ('default', 'Usuário');
 
-  INSERT OR IGNORE INTO income_types (id, name, color) VALUES
+  INSERT OR IGNORE INTO income_types (id, name, color) SELECT * FROM (VALUES
     ('salario',    'Salário',     '#3b82f6'),
     ('renda_extra','Renda Extra', '#10b981'),
-    ('outro',      'Outro',       '#64748b');
+    ('outro',      'Outro',       '#64748b')) WHERE NOT EXISTS (SELECT 1 FROM income_types);
 `);
 
 // Migrations
@@ -182,6 +184,33 @@ for (const t of ["expenses", "categories", "responsibles", "budgets",
 
 // Key/value store for one-time maintenance flags.
 db.exec("CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT);");
+
+// Lixeira e cópias antes de restaurar: mesmas tabelas do Postgres (schema.mjs).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lixeira (
+    id TEXT PRIMARY KEY, tabela TEXT NOT NULL, item_id TEXT NOT NULL, dados TEXT NOT NULL,
+    vinculos TEXT, excluido_em TEXT NOT NULL, excluido_por TEXT, restaurado_em TEXT, restaurado_por TEXT);
+  CREATE TABLE IF NOT EXISTS copias_seguranca (
+    id TEXT PRIMARY KEY, criado_em TEXT NOT NULL, por TEXT, backup_de TEXT, dados TEXT NOT NULL);
+`);
+
+// Este SQLite no formato que `src/server/dados.ts` usa. O banco é síncrono: uma
+// transação inteira corre sem que outra requisição entre no meio.
+const consultar: Q = async (sql, params = []) => {
+  const valores: unknown[] = [];
+  const stmt = db.prepare(sql.replace(/\$(\d+)/g, (_, n) => { valores.push(params[Number(n) - 1] ?? null); return "?"; }));
+  if (stmt.reader) return stmt.all(valores) as Record<string, unknown>[];
+  stmt.run(valores);
+  return [];
+};
+const banco: Banco = {
+  q: consultar,
+  async tx(f) {
+    db.exec("BEGIN IMMEDIATE");
+    try { const r = await f(consultar); db.exec("COMMIT"); return r; }
+    catch (err) { if (db.inTransaction) db.exec("ROLLBACK"); throw err; }
+  },
+};
 
 // Notificações com o app fechado — mesmas tabelas do Postgres (schema.mjs).
 db.exec(`
@@ -317,30 +346,10 @@ dedupRecurringOccurrences();
 const BACKUP_DIR   = path.join(path.dirname(dbAbsolute), "backups");
 const BACKUP_MANTER = 30;
 
-function montarBackup() {
-  const get = (sql: string) => db.prepare(sql).all();
-  return {
-    app: "despesas-integradas", version: 1,
-    exported_at: new Date().toISOString(), origem: "backup-automatico",
-    profile: db.prepare("SELECT * FROM user_profile WHERE id = 'default'").get()
-             ?? { id: "default", name: "Usuário" },
-    expenses:         get("SELECT * FROM expenses"),
-    categories:       get("SELECT * FROM categories"),
-    responsibles:     get("SELECT * FROM responsibles"),
-    budgets:          get("SELECT * FROM budgets"),
-    recurring:        get("SELECT * FROM recurring_expenses"),
-    incomes:          get("SELECT * FROM incomes"),
-    incomeTypes:      get("SELECT * FROM income_types"),
-    recurringIncomes: get("SELECT * FROM recurring_incomes"),
-    recurringSkips:   get("SELECT * FROM recurring_skips"),
-    notes:            get("SELECT * FROM notes"),
-  };
-}
-
-function gravarBackup(): string {
+async function gravarBackup(): Promise<string> {
   mkdirSync(BACKUP_DIR, { recursive: true });
   const chave = `backup-${new Date().toISOString().slice(0, 10)}.json`;
-  writeFileSync(path.join(BACKUP_DIR, chave), JSON.stringify(montarBackup()));
+  writeFileSync(path.join(BACKUP_DIR, chave), JSON.stringify(await montarBackup(banco.q, "backup-automatico")));
 
   const antigos = readdirSync(BACKUP_DIR)
     .filter(f => f.startsWith("backup-") && f.endsWith(".json"))
@@ -351,25 +360,11 @@ function gravarBackup(): string {
 }
 
 // Um ao subir e um por dia enquanto o processo viver.
-try { console.log(`[backup] ${gravarBackup()} gravado em ${BACKUP_DIR}`); }
-catch (err) { console.warn("[backup] não consegui gravar:", err); }
+gravarBackup().then(c => console.log(`[backup] ${c} gravado em ${BACKUP_DIR}`))
+  .catch(err => console.warn("[backup] não consegui gravar:", err));
 setInterval(() => {
-  try { gravarBackup(); } catch (err) { console.warn("[backup] falhou:", err); }
+  gravarBackup().catch(err => console.warn("[backup] falhou:", err));
 }, 24 * 60 * 60_000).unref();
-
-// Whitelist of allowed columns per table — prevents SQL injection via sync
-const ALLOWED_COLUMNS: Record<string, string[]> = {
-  expenses:            ["id", "category_id", "description", "date", "due_date", "value", "responsible_id", "paid", "notes", "created_by", "recurring_id", "installment_id", "installment_no", "installment_total", "updated_at"],
-  categories:          ["id", "name", "color", "updated_at"],
-  responsibles:        ["id", "name", "photo", "updated_at"],
-  budgets:             ["id", "category_id", "month", "limit_value", "updated_at"],
-  recurring_expenses:  ["id", "category_id", "description", "value", "responsible_id", "day_of_month", "active", "frequency", "interval_n", "start_date", "updated_at"],
-  incomes:             ["id", "description", "value", "date", "type", "responsible_id", "notes", "recurring", "recurring_income_id", "created_by", "updated_at"],
-  income_types:        ["id", "name", "color", "updated_at"],
-  recurring_incomes:   ["id", "description", "value", "type", "responsible_id", "day_of_month", "active", "frequency", "interval_n", "start_date", "updated_at"],
-  recurring_skips:     ["id", "recurring_id", "month"],
-  notes:               ["id", "title", "content", "updated_at"],
-};
 
 // Tabelas com controle de versão por linha. `recurring_skips` fica de fora:
 // é um marcador imutável, reenviá-lo nunca conflita.
@@ -553,7 +548,10 @@ async function startServer() {
       const conflitos: { table: string; id: string }[] = [];
       const aplicar = (tabela: string, itens: unknown[] | undefined) => {
         if (!itens?.length) return;
-        for (const id of syncItems(tabela, itens)) conflitos.push({ table: tabela, id });
+        const recusados = syncItems(tabela, itens);
+        for (const id of recusados) conflitos.push({ table: tabela, id });
+        marcarVivas(banco.q, tabela, itens.map(i => (i as { id: string }).id).filter(id => !recusados.includes(id)))
+          .catch(err => console.error("Lixeira:", err));
       };
 
       aplicar("categories",         categories);
@@ -589,39 +587,6 @@ async function startServer() {
     }
   });
 
-  // Shared delete logic with referential-integrity guard.
-  const VALID_DELETE_TABLES = ["expenses", "categories", "responsibles", "budgets", "recurring_expenses", "incomes", "income_types", "recurring_incomes", "notes"];
-
-  function handleDelete(table: string, id: string, res: any) {
-    if (!VALID_DELETE_TABLES.includes(table)) {
-      return res.status(400).json({ error: "Tabela inválida." });
-    }
-
-    // Block deleting a category/responsible still referenced by an expense,
-    // so the user is never left with silently orphaned data.
-    const COLUNA_EM_USO: Record<string, { column: string; msg: string }> = {
-      categories:   { column: "category_id",    msg: "Não é possível excluir: categoria está sendo usada em uma despesa." },
-      responsibles: { column: "responsible_id", msg: "Não é possível excluir: responsável está sendo usado em uma despesa." },
-    };
-    const guarda = COLUNA_EM_USO[table];
-    if (guarda) {
-      const inUse = db.prepare(`SELECT 1 FROM expenses WHERE ${guarda.column} = ? LIMIT 1`).get(id);
-      if (inUse) return res.status(400).json({ error: guarda.msg });
-    }
-
-    try {
-      db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id);
-      io.emit("data_updated");
-      res.json({ success: true });
-    } catch (err: any) {
-      if (err.code === "SQLITE_CONSTRAINT_FOREIGNKEY") {
-        res.status(400).json({ error: "Não é possível excluir: item está sendo usado em uma despesa." });
-      } else {
-        res.status(500).json({ error: "Erro ao excluir item." });
-      }
-    }
-  }
-
   // Backups automáticos: listar, baixar e gerar na hora.
   app.get("/api/backups", (_req, res) => {
     try {
@@ -634,8 +599,8 @@ async function startServer() {
     } catch { res.json({ backups: [] }); }
   });
 
-  app.post("/api/backups", (_req, res) => {
-    try { res.json({ success: true, chave: gravarBackup() }); }
+  app.post("/api/backups", async (_req, res) => {
+    try { res.json({ success: true, chave: await gravarBackup() }); }
     catch { res.status(500).json({ error: "Não consegui gerar o backup." }); }
   });
 
@@ -658,11 +623,13 @@ async function startServer() {
     }
   });
 
-  // DELETE /api/:table/:id
-  app.delete("/api/:table/:id", (req, res) => handleDelete(req.params.table, req.params.id, res));
-
-  // POST /api/delete/:table/:id — fallback for environments that block HTTP DELETE
-  app.post("/api/delete/:table/:id", (req, res) => handleDelete(req.params.table, req.params.id, res));
+  // Exclusão, lixeira, cópias e restauração: mesmo código da função da Netlify.
+  app.use("/api", async (req, res, next) => {
+    const r = await rotaDados(banco, req.method, req.path, req.body ?? {});
+    if (!r) return next();
+    if (r.mudou) io.emit("data_updated");
+    res.status(r.status).json(r.corpo);
+  });
 
   // Vite / static
   if (process.env.NODE_ENV !== "production") {

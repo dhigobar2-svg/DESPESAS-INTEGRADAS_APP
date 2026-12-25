@@ -13,6 +13,7 @@ import { soma, type Explicacao } from "../lib/indicadores";
 import BotaoExplicar from "./Explicacao";
 import { Expense } from "../types";
 import ExpenseModal from "./ExpenseModal";
+import { NA_LIXEIRA } from "../lib/lixeira";
 import ConfirmModal from "./ConfirmModal";
 
 type FutureEntry = Conta;
@@ -73,7 +74,7 @@ export default function FutureExpenses({ filter }: Props) {
   for (const e of futuras) (filteredGrouped[e.due_date.slice(0, 7)] ??= []).push(e);
 
   const monthCount   = Object.keys(filteredGrouped).length;
-  const confirmLabel = expenses.find(e => e.id === confirmId)?.description ?? "";
+  const alvo = expenses.find(e => e.id === confirmId);
 
   const br = (d: string) => d.split("-").reverse().join("/");
   const janela = filtro === "upcoming" ? `De hoje até ${br(in7days)}.` : filtro === "pending" ? `De hoje até ${br(fimDoMes(0))}.` : `De hoje até ${br(ate)}.`;
@@ -334,7 +335,8 @@ export default function FutureExpenses({ filter }: Props) {
 
       <ConfirmModal
         open={!!confirmId}
-        message={`Excluir "${confirmLabel}"? Logo depois aparece um aviso com a opção de desfazer.`}
+        title={`Excluir "${alvo?.description || "despesa sem descrição"}"?`}
+        message={`${alvo ? `${reais(alvo.value)}, vencimento em ${alvo.due_date.split("-").reverse().join("/")}. ` : ""}${NA_LIXEIRA}`}
         onConfirm={() => {
           if (confirmId) deleteItem("expenses", confirmId);
           setConfirmId(null);

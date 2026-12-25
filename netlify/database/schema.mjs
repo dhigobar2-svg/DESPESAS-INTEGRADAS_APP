@@ -119,6 +119,26 @@ export const SCHEMA = [
   // Chaves geradas pelo próprio servidor (VAPID). Fora dos backups de propósito.
   `CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 
+  // Lixeira: cópia de cada linha excluída, por 30 dias, com quem excluiu e quem restaurou.
+  `CREATE TABLE IF NOT EXISTS lixeira (
+     id TEXT PRIMARY KEY,
+     tabela TEXT NOT NULL,
+     item_id TEXT NOT NULL,
+     dados TEXT NOT NULL,
+     vinculos TEXT,
+     excluido_em TEXT NOT NULL,
+     excluido_por TEXT,
+     restaurado_em TEXT,
+     restaurado_por TEXT)`,
+
+  // Estado completo guardado antes de cada restauração de backup (as 5 últimas).
+  `CREATE TABLE IF NOT EXISTS copias_seguranca (
+     id TEXT PRIMARY KEY,
+     criado_em TEXT NOT NULL,
+     por TEXT,
+     backup_de TEXT,
+     dados TEXT NOT NULL)`,
+
   // Índices das consultas que o app realmente faz.
   `CREATE INDEX IF NOT EXISTS idx_expenses_due_date      ON expenses (due_date)`,
   `CREATE INDEX IF NOT EXISTS idx_expenses_recurring     ON expenses (recurring_id)`,
@@ -129,15 +149,18 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_budgets_month          ON budgets (month)`,
   `CREATE INDEX IF NOT EXISTS idx_recurring_skips_lookup ON recurring_skips (recurring_id, month)`,
 
-  // Sementes padrão (mesmas do SQLite).
-  `INSERT INTO categories (id, name, color) VALUES
+  // Sementes padrão (mesmas do SQLite). Só em tabela vazia: isto roda a cada
+  // instância fria, e sem a condição uma categoria padrão excluída voltava sozinha.
+  `INSERT INTO categories (id, name, color) SELECT * FROM (VALUES
      ('1','Alimentação','#ef4444'), ('2','Transporte','#3b82f6'),
-     ('3','Lazer','#10b981'),       ('4','Moradia','#f59e0b')
+     ('3','Lazer','#10b981'),       ('4','Moradia','#f59e0b')) AS v
+   WHERE NOT EXISTS (SELECT 1 FROM categories)
    ON CONFLICT (id) DO NOTHING`,
 
-  `INSERT INTO income_types (id, name, color) VALUES
+  `INSERT INTO income_types (id, name, color) SELECT * FROM (VALUES
      ('salario','Salário','#3b82f6'), ('renda_extra','Renda Extra','#10b981'),
-     ('outro','Outro','#64748b')
+     ('outro','Outro','#64748b')) AS v
+   WHERE NOT EXISTS (SELECT 1 FROM income_types)
    ON CONFLICT (id) DO NOTHING`,
 
   `INSERT INTO user_profile (id, name) VALUES ('default','Usuário')

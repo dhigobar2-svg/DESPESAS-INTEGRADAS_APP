@@ -14,6 +14,7 @@ import { soma } from "../lib/indicadores";
 import BotaoExplicar from "./Explicacao";
 import ConfirmarEnvio, { type Formato } from "./ConfirmarEnvio";
 import ExpenseModal from "./ExpenseModal";
+import { NA_LIXEIRA } from "../lib/lixeira";
 import ConfirmModal from "./ConfirmModal";
 import FilterBar from "./FilterBar";
 import FutureExpenses, { type FiltroVencimentos } from "./FutureExpenses";
@@ -137,14 +138,8 @@ export default function ExpenseList({
     if (novas.length) lancarDespesas(novas, [], msg);
     setSelecionados([]);
   };
-  const excluirMarcadas = () => {
-    const reais = marcadas.filter(e => !e.isVirtual).map(e => e.id);
-    if (reais.length) excluirVarias(reais);
-    const previstasMarcadas = marcadas.filter(e => e.isVirtual);
-    previstasMarcadas.forEach((e, i) => pularOcorrencia(e, i ? "" :
-      `${previstasMarcadas.length} prevista(s) ignorada(s). As próximas continuam.`));
-    setSelecionados([]);
-  };
+  const excluirMarcadas = () => { excluirVarias(marcadas); setSelecionados([]); };
+  const alvo = expenses.find(e => e.id === confirmId);
   const mudarMes   = (d: number) => {
     const [a, m] = mes.split("-").map(Number);
     setMes(format(new Date(a, m - 1 + d, 1), "yyyy-MM"));
@@ -577,29 +572,25 @@ export default function ExpenseList({
 
       <ConfirmModal
         open={!!confirmId}
-        message="Logo depois aparece um aviso com a opção de desfazer."
+        title={`Excluir "${alvo?.description || "despesa sem descrição"}"?`}
+        message={`${alvo ? `${reais(alvo.value)}, vencimento em ${alvo.due_date.split("-").reverse().join("/")}. ` : ""}${NA_LIXEIRA}`}
         onConfirm={() => { if (confirmId) deleteItem("expenses", confirmId); setConfirmId(null); }}
         onCancel={() => setConfirmId(null)}
       />
 
       <ConfirmModal
         open={!!pular}
-        title="Ignorar esta ocorrência"
+        title={`Ignorar "${pular?.description ?? ""}"?`}
         confirmLabel="Ignorar"
-        message={`"${pular?.description ?? ""}" some só deste mês. As próximas continuam.`}
+        message={`Some só a de ${pular?.due_date.split("-").reverse().join("/") ?? ""}. As próximas continuam. ${NA_LIXEIRA}`}
         onConfirm={() => { if (pular) pularOcorrencia(pular); setPular(null); }}
         onCancel={() => setPular(null)}
       />
 
       <ConfirmModal
         open={confirmLote}
-        title="Excluir selecionadas"
-        message={[
-          marcadas.some(e => !e.isVirtual) &&
-            `Excluir ${marcadas.filter(e => !e.isVirtual).length} despesa(s)? Logo depois aparece um aviso com a opção de desfazer.`,
-          marcadas.some(e => e.isVirtual) &&
-            `${marcadas.filter(e => e.isVirtual).length} prevista(s) serão ignoradas só na data marcada, sem opção de desfazer. As próximas continuam.`,
-        ].filter(Boolean).join(" ")}
+        title={`Excluir ${marcadas.length} ${marcadas.length === 1 ? "despesa" : "despesas"}?`}
+        message={`${marcadas.slice(0, 3).map(e => `"${e.description || "Sem descrição"}"`).join(", ")}${marcadas.length > 3 ? ` e mais ${marcadas.length - 3}` : ""}, somando ${reais(soma(marcadas))}.${marcadas.some(e => e.isVirtual) ? " As previstas somem só na data marcada." : ""} Ficam na Lixeira por 30 dias e podem voltar, em Configurações.`}
         onConfirm={() => {
           excluirMarcadas();
           setConfirmLote(false);
