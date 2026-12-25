@@ -5,7 +5,7 @@ import { motion } from "motion/react";
 import {
   User, Tag, Users, Camera, Trash2, Edit2, Check, X,
   DollarSign, TrendingUp, Copy,
-  DatabaseBackup, Download, Upload, Lock, UserCheck, History,
+  DatabaseBackup, Download, Upload, Lock, UserCheck, History, Smartphone,
 } from "lucide-react";
 import { useData, apiFetch } from "../context/DataContext";
 import { generateId, cn, formatCurrency, parseCurrency } from "../lib/utils";
@@ -13,6 +13,7 @@ import { Category, Responsible, Budget, IncomeType } from "../types";
 import ConfirmModal from "./ConfirmModal";
 import CadastroModal, { type DadosCadastro } from "./CadastroModal";
 import { BotaoIncluir } from "./LancamentoRapido";
+import { instalar, useInstalacao } from "../lib/instalar";
 import NotificacoesConfig from "./NotificacoesConfig";
 
 type DeleteTarget = { table: string; id: string; label: string } | null;
@@ -28,6 +29,8 @@ export default function Settings() {
   } = useData();
 
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null);
+
+  const instalacao = useInstalacao();
 
   // ── Profile ───────────────────────────────────────────────────────────────────
   const [profileName, setProfileName] = useState(profile.name);
@@ -267,7 +270,7 @@ export default function Settings() {
       // Confirmação antes de aplicar — restauração mescla dados em massa.
       setImportPending({ data, count });
     } catch {
-      addToast("error", "Não foi possível ler o arquivo — não é um JSON válido.");
+      addToast("error", "Não foi possível ler o arquivo. Ele não é um backup válido.");
     }
   };
 
@@ -322,12 +325,28 @@ export default function Settings() {
 
       <NotificacoesConfig />
 
+      {/* ── Baixar o app ──────────────────────────────────────────────────────── */}
+      {/* Só quando dá para instalar de verdade; some quando já está instalado. */}
+      {(instalacao === "disponivel" || instalacao === "manual-ios") && (
+        <section className="card p-6">
+          <h3 className="section-title"><Smartphone size={16} /> Baixar o app</h3>
+          {instalacao === "disponivel" ? (
+            <div className="flex items-center justify-between gap-4">
+              <p className="text-sm text-slate-600">Coloque o app na tela inicial deste aparelho, para abrir com um toque.</p>
+              <button onClick={instalar} className="btn-primary shrink-0 min-h-11">Instalar</button>
+            </div>
+          ) : (
+            <p className="text-sm text-slate-600">No iPhone: toque em Compartilhar, na barra do navegador, e depois em Adicionar à Tela de Início.</p>
+          )}
+        </section>
+      )}
+
       {/* ── Quem usa este aparelho ────────────────────────────────────────────── */}
       <section className="card p-6">
         <h3 className="section-title"><UserCheck size={16} /> Quem usa este aparelho</h3>
         <p className="text-sm text-slate-500 mb-4">
           Cada lançamento passa a registrar quem fez. Fica guardado só neste
-          aparelho (não é sincronizado) — no celular da sua esposa a escolha é
+          aparelho (não é sincronizado). No celular de cada pessoa a escolha é
           outra. É a mesma pergunta feita na primeira abertura do app.
         </p>
         <select
@@ -335,7 +354,7 @@ export default function Settings() {
           onChange={e => setDeviceUser(e.target.value)}
           className="input"
         >
-          <option value="">— não registrar —</option>
+          <option value="">Não registrar</option>
           {responsibles.map(r => <option key={r.id} value={r.name}>{r.name}</option>)}
         </select>
         {responsibles.length === 0 && (
@@ -352,7 +371,7 @@ export default function Settings() {
           <h3 className="section-title"><Lock size={16} /> Segurança</h3>
           <div className="flex items-center justify-between gap-4">
             <p className="text-sm text-slate-500">
-              O acesso está protegido por senha. Bloqueie se emprestar o aparelho —
+              O acesso está protegido por senha. Bloqueie se emprestar o aparelho:
               será preciso digitar a senha novamente.
             </p>
             <button onClick={signOut} className="btn-secondary py-2 px-4 flex items-center gap-1.5 shrink-0">
@@ -368,7 +387,7 @@ export default function Settings() {
         <p className="text-sm text-slate-500 mb-4">
           Exporte todos os dados (despesas, entradas, categorias, recorrentes, notas…)
           para um arquivo JSON e restaure quando precisar. A restauração mescla os
-          dados com os atuais — nada é excluído.
+          dados com os atuais. Nada é excluído.
         </p>
         <div className="flex flex-col sm:flex-row gap-2">
           <button
@@ -391,7 +410,7 @@ export default function Settings() {
           <h3 className="section-title"><History size={16} /> Backups automáticos</h3>
           <p className="text-sm text-slate-500 mb-4">
             O servidor guarda uma cópia por dia dos últimos 30 dias. Restaurar mescla
-            com o que já existe — nada é apagado.
+            com o que já existe. Nada é apagado.
           </p>
           <div className="space-y-2 mb-4 max-h-56 overflow-y-auto">
             {backups.map(b => (
@@ -651,7 +670,7 @@ export default function Settings() {
         title="Restaurar backup"
         confirmLabel="Restaurar"
         tone="primary"
-        message={`Restaurar a cópia de ${backupPendente?.data.split("-").reverse().join("/") ?? ""}? Os dados são mesclados aos atuais — nada é apagado.`}
+        message={`Restaurar a cópia de ${backupPendente?.data.split("-").reverse().join("/") ?? ""}? Os dados são mesclados aos atuais. Nada é apagado.`}
         onConfirm={() => {
           if (backupPendente) restaurarBackup(backupPendente.chave);
           setBackupPendente(null);
@@ -665,13 +684,13 @@ export default function Settings() {
         title="Restaurar backup"
         confirmLabel="Restaurar"
         tone="primary"
-        message={`Restaurar backup com ${importPending?.count} registro(s)? Os dados serão mesclados aos atuais — nada será excluído.`}
+        message={`Restaurar backup com ${importPending?.count} registro(s)? Os dados serão mesclados aos atuais. Nada será excluído.`}
         onConfirm={() => {
           if (importPending) {
             const n = restoreBackup(importPending.data);
             addToast(
               n > 0 ? "success" : "error",
-              n > 0 ? `Backup restaurado — ${n} registro(s) importado(s).` : "Arquivo de backup inválido.",
+              n > 0 ? `Backup restaurado: ${n} registro(s) importado(s).` : "Arquivo de backup inválido.",
             );
           }
           setImportPending(null);

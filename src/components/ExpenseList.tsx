@@ -6,9 +6,13 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useData } from "../context/DataContext";
-import { buildSkipSet, formatCurrency, cn, rotuloMes } from "../lib/utils";
+import { buildSkipSet, formatarReais, cn, rotuloMes } from "../lib/utils";
 import { entradasPrevistas, jaRecebida, resumoEntradas } from "../lib/entradas";
 import { materializar, ocorrenciasPrevistas, ordenarPorUrgencia, recolherParcelas, type Conta } from "../lib/vencimentos";
+import { gerarCSV, nomeArquivo, rotuloPeriodo, situacao, textoWhatsApp } from "../lib/exportar";
+import { soma } from "../lib/indicadores";
+import BotaoExplicar from "./Explicacao";
+import ConfirmarEnvio, { type Formato } from "./ConfirmarEnvio";
 import ExpenseModal from "./ExpenseModal";
 import ConfirmModal from "./ConfirmModal";
 import FilterBar from "./FilterBar";
@@ -32,7 +36,7 @@ export default function ExpenseList({
 }: Props) {
   const {
     expenses, categories, responsibles, incomes, incomeTypes, recurring, recurringIncomes, recurringSkips,
-    togglePaid, marcarPagas, deleteItem, excluirVarias, lancarDespesas, pularOcorrencia, moeda,
+    togglePaid, marcarPagas, deleteItem, excluirVarias, lancarDespesas, pularOcorrencia, reais, addToast,
   } = useData();
   const activeRecurringIds = new Set(recurring.filter(r => r.active).map(r => r.id));
 
@@ -138,17 +142,16 @@ export default function ExpenseList({
     if (reais.length) excluirVarias(reais);
     const previstasMarcadas = marcadas.filter(e => e.isVirtual);
     previstasMarcadas.forEach((e, i) => pularOcorrencia(e, i ? "" :
-      `${previstasMarcadas.length} prevista(s) ignorada(s) — as próximas continuam.`));
+      `${previstasMarcadas.length} prevista(s) ignorada(s). As próximas continuam.`));
     setSelecionados([]);
   };
-  const soma       = (l: Expense[]) => l.reduce((s, e) => s + e.value, 0);
   const mudarMes   = (d: number) => {
     const [a, m] = mes.split("-").map(Number);
     setMes(format(new Date(a, m - 1 + d, 1), "yyyy-MM"));
     setSelecionados([]);
     resetPage();
   };
-  const filteredTotal = filtered.reduce((s, e) => s + e.value, 0);
+  const filteredTotal = soma(filtered);
 
   // Incomes filtered by the same date range (for PDF report)
   const filteredIncomes = useMemo(() => {
@@ -159,10 +162,30 @@ export default function ExpenseList({
     return list;
   }, [incomes, recurringIncomes, recurringSkips, hoje, ate, filterDateFrom, filterDateTo, porMes, mes]);
 
-  const filteredIncomeTotal = filteredIncomes.reduce((s, i) => s + i.value, 0);
+  const filteredIncomeTotal = soma(filteredIncomes);
   const filteredBalance     = filteredIncomeTotal - filteredTotal;
 
   const resetPage = () => setLimite(PAGE_SIZE);
+
+  // ── Prévia antes de sair do app ───────────────────────────────────────────────
+  const [envio, setEnvio] = useState<Formato | null>(null);
+  const recorte = { mes: porMes ? mes : undefined, de: filterDateFrom || undefined, ate: filterDateTo || undefined, mesAtual };
+  const periodoTexto = rotuloPeriodo(recorte);
+  const nomes = (ids: string[], l: { id: string; name: string }[]) => l.filter(x => ids.includes(x.id)).map(x => x.name);
+  const filtrosLigados = [
+    ...(search.trim() ? [`busca "${search.trim()}"`] : []), ...nomes(filterCat, categories), ...nomes(filterResp, responsibles),
+    ...filterPaid.map(p => p === "1" ? "só pagas" : "só pendentes"),
+  ];
+  // No mês atual a lista leva também as atrasadas de meses anteriores: quem lê o
+  // relatório precisa saber que o total não é só o do mês.
+  const antigas = porMes ? filtered.filter(e => !e.due_date.startsWith(mes)) : [];
+  const confirmarEnvio = () => {
+    if (envio === "pdf") {
+      generatePDF().catch(() => addToast("error", "Não conseguimos gerar o PDF. Tente de novo."));
+    } else if (envio === "csv") exportCSV();
+    else if (envio === "whatsapp") shareWhatsApp();
+    setEnvio(null);
+  };
 
   // ── Export PDF ────────────────────────────────────────────────────────────────
   const generatePDF = async () => {
@@ -176,34 +199,32 @@ export default function ExpenseList({
 
     // Title
     doc.setFontSize(14);
-    doc.text("Relatório Financeiro — DESPESAS INTEGRADAS", 14, 15);
+    doc.text("Relatório financeiro: Despesas Integradas", 14, 15);
 
     // Period / filter description
-    const periodPart = filterDateFrom || filterDateTo
-      ? `Período: ${filterDateFrom ? format(parseISO(filterDateFrom), "dd/MM/yyyy") : "início"} até ${filterDateTo ? format(parseISO(filterDateTo), "dd/MM/yyyy") : "hoje"}`
-      : porMes ? `Mês: ${rotuloMes(mes)}${mes === mesAtual ? " (inclui vencidas de meses anteriores)" : ""}` : "Todas as datas";
     const respNames = responsibles.filter(r => filterResp.includes(r.id)).map(r => r.name);
     const respPart = respNames.length
       ? ` · ${respNames.length > 1 ? "Responsáveis" : "Responsável"}: ${respNames.join(", ")}`
       : "";
     doc.setFontSize(9);
-    doc.text(periodPart + respPart, 14, 22);
+    doc.text(`Período: ${periodoTexto}${respPart}`, 14, 22);
 
     // Summary table
     autoTable(doc, {
       head: [["Resumo", ""]],
       body: [
-        ["Total Despesas", `R$ ${formatCurrency(filteredTotal)}`],
-        ["Entradas recebidas", `R$ ${formatCurrency(ent.recebido)}`],
-        ["Entradas a receber", `R$ ${formatCurrency(ent.aReceber)}`],
-        ["Saldo atual (recebido − pago)", `R$ ${formatCurrency(ent.recebido - soma(filtered.filter(e => e.paid)))}`],
-        ["Saldo previsto", `R$ ${formatCurrency(filteredBalance)}`],
+        ["Total Despesas", formatarReais(filteredTotal)],
+        ...(antigas.length ? [["Desse total, atrasadas de meses anteriores", formatarReais(soma(antigas))]] : []),
+        ["Entradas recebidas", formatarReais(ent.recebido)],
+        ["Entradas a receber", formatarReais(ent.aReceber)],
+        ["Saldo atual (recebido menos pago)", formatarReais(ent.recebido - soma(filtered.filter(e => e.paid)))],
+        [antigas.length ? "Saldo previsto, pagando também as atrasadas" : "Saldo previsto", formatarReais(filteredBalance)],
       ],
       startY: 27,
       theme: "plain",
       styles: { fontSize: 9 },
       headStyles: { fontStyle: "bold", fillColor: [241, 245, 249] },
-      columnStyles: { 0: { fontStyle: "bold", cellWidth: 60 }, 1: { halign: "right" } },
+      columnStyles: { 0: { fontStyle: "bold", cellWidth: 95 }, 1: { halign: "right" } },
     });
 
     // Expenses table
@@ -216,16 +237,16 @@ export default function ExpenseList({
     autoTable(doc, {
       head: [["Vencimento", "Descrição", "Categoria", "Valor", "Responsável", "Status", "Notas"]],
       body: filtered.map(e => [
-        e.due_date ? format(parseISO(e.due_date), "dd/MM/yyyy") : "—",
-        e.description || "—",
-        categories.find(c => c.id === e.category_id)?.name ?? "—",
-        `R$ ${formatCurrency(e.value)}`,
-        responsibles.find(r => r.id === e.responsible_id)?.name ?? "—",
-        e.paid ? "Pago" : e.isVirtual ? "Prevista" : "Pendente",
-        e.notes || "—",
+        e.due_date ? format(parseISO(e.due_date), "dd/MM/yyyy") : "-",
+        e.description || "Sem descrição",
+        categories.find(c => c.id === e.category_id)?.name ?? "-",
+        formatarReais(e.value),
+        responsibles.find(r => r.id === e.responsible_id)?.name ?? "-",
+        situacao(e),
+        e.notes || "-",
       ]),
       startY: expStartY + 3,
-      foot: [["", "", "TOTAL", `R$ ${formatCurrency(filteredTotal)}`, "", "", ""]],
+      foot: [["", "", "TOTAL", formatarReais(filteredTotal), "", "", ""]],
     });
 
     // Income table (only when there are incomes in the filtered range)
@@ -239,53 +260,34 @@ export default function ExpenseList({
       autoTable(doc, {
         head: [["Data", "Descrição", "Tipo", "Valor", "Responsável", "Situação", "Observações"]],
         body: filteredIncomes.map(i => [
-          i.date ? format(parseISO(i.date), "dd/MM/yyyy") : "—",
-          i.description || "—",
-          incomeTypes.find(t => t.id === i.type)?.name ?? i.type ?? "—",
-          `R$ ${formatCurrency(i.value)}`,
-          responsibles.find(r => r.id === i.responsible_id)?.name ?? "—",
+          i.date ? format(parseISO(i.date), "dd/MM/yyyy") : "-",
+          i.description || "Sem descrição",
+          incomeTypes.find(t => t.id === i.type)?.name ?? i.type ?? "-",
+          formatarReais(i.value),
+          responsibles.find(r => r.id === i.responsible_id)?.name ?? "-",
           jaRecebida(i, hoje) ? "Recebida" : "A receber",
-          i.notes || "—",
+          i.notes || "-",
         ]),
         startY: incStartY + 3,
-        foot: [["", "", "TOTAL", `R$ ${formatCurrency(filteredIncomeTotal)}`, "", "", ""]],
+        foot: [["", "", "TOTAL", formatarReais(filteredIncomeTotal), "", "", ""]],
       });
     }
 
-    doc.save("relatorio-financeiro.pdf");
+    doc.save(nomeArquivo("relatorio", recorte, "pdf"));
   };
 
   // ── Export CSV ────────────────────────────────────────────────────────────────
   const exportCSV = () => {
-    const header = ["Vencimento", "Descrição", "Categoria", "Valor", "Responsável", "Status", "Notas"];
-    const rows = filtered.map(e => [
-      e.due_date ? format(parseISO(e.due_date), "dd/MM/yyyy") : "",
-      `"${(e.description || "").replace(/"/g, '""')}"`,
-      categories.find(c => c.id === e.category_id)?.name ?? "",
-      e.value.toFixed(2).replace(".", ","),
-      responsibles.find(r => r.id === e.responsible_id)?.name ?? "",
-      e.paid ? "Pago" : e.isVirtual ? "Prevista" : "Pendente",
-      `"${(e.notes || "").replace(/"/g, '""')}"`,
-    ]);
-    const csv = [header, ...rows].map(r => r.join(";")).join("\n");
-    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob([gerarCSV(filtered, categories, responsibles)], { type: "text/csv;charset=utf-8;" });
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement("a");
-    a.href = url; a.download = "despesas.csv"; a.click();
+    a.href = url; a.download = nomeArquivo("despesas", recorte, "csv"); a.click();
     URL.revokeObjectURL(url);
   };
 
   // ── WhatsApp ──────────────────────────────────────────────────────────────────
   const shareWhatsApp = () => {
-    const lines = filtered.map(e =>
-      `*${e.due_date ? format(parseISO(e.due_date), "dd/MM/yyyy") : "—"}* ` +
-      `- ${e.description || "Sem desc."} ` +
-      `(${categories.find(c => c.id === e.category_id)?.name ?? "—"}): ` +
-      `R$ ${formatCurrency(e.value)} ` +
-      `(${e.paid ? "Pago" : e.isVirtual ? "Prevista" : "Pendente"})`,
-    ).join("\n");
-    const total = `\n\n*Total: R$ ${formatCurrency(filteredTotal)}*`;
-    window.open(`https://wa.me/?text=${encodeURIComponent("Relatório de Despesas:\n\n" + lines + total)}`, "_blank");
+    window.open(`https://wa.me/?text=${encodeURIComponent(textoWhatsApp(filtered, categories, periodoTexto))}`, "_blank");
   };
 
   // ── Modal helpers ─────────────────────────────────────────────────────────────
@@ -355,7 +357,17 @@ export default function ExpenseList({
       </div>
 
       {/* Resumo do que está na tela */}
-      <div className="card grid grid-cols-3 divide-x divide-slate-100 text-center py-3">
+      <div className="card py-2">
+      <div className="flex items-center justify-between pl-4 pr-1">
+        <p className="text-xs font-medium text-slate-600">{porMes ? `Vencimento em ${rotuloMes(mes)}` : periodoTexto}{filtrosLigados.length ? ", com filtros" : ""}</p>
+        <BotaoExplicar explica={{
+          titulo: "Total, pago e em aberto", periodo: porMes ? `Vencimento em ${rotuloMes(mes)}.` : `${periodoTexto}.`,
+          inclui: "As despesas da lista abaixo, já com os filtros escolhidos: avulsas, parcelas do período e recorrentes, mesmo as ainda previstas."
+            + (porMes && mes === mesAtual ? " As atrasadas de meses anteriores aparecem na lista, mas ficam fora deste total e são somadas na linha vermelha." : ""),
+          conta: "Total = pago + em aberto. Uma despesa passa para pago quando alguém toca em Marcar pago.",
+        }} />
+      </div>
+      <div className="grid grid-cols-3 divide-x divide-slate-100 text-center pb-1">
         {[
           { r: "Total",     v: soma(doPeriodo),                       c: "text-slate-800" },
           { r: "Pago",      v: soma(doPeriodo.filter(e => e.paid)),   c: "text-emerald-600" },
@@ -363,13 +375,14 @@ export default function ExpenseList({
         ].map(x => (
           <div key={x.r} className="px-1 min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">{x.r}</p>
-            <p className={cn("text-sm min-[400px]:text-base font-black tracking-tight truncate", x.c)}>R$ {moeda(x.v)}</p>
+            <p className={cn("text-sm min-[400px]:text-base font-black tracking-tight truncate", x.c)}>{reais(x.v)}</p>
           </div>
         ))}
       </div>
+      </div>
       {atrasadas.length > 0 && (
         <p className="text-xs font-bold text-red-600 px-1">
-          {atrasadas.length} vencida{atrasadas.length > 1 ? "s" : ""} em aberto · R$ {moeda(soma(atrasadas))}
+          {atrasadas.length} vencida{atrasadas.length > 1 ? "s" : ""} em aberto · {reais(soma(atrasadas))}
         </p>
       )}
 
@@ -384,7 +397,7 @@ export default function ExpenseList({
         responsible={filterResp}     onResponsible={v => { setFilterResp(v); resetPage(); }}
         status={filterPaid}          onStatus={v => { setFilterPaid(v); resetPage(); }}
         resultSummary={(search || filterDateFrom || filterDateTo || filterCat.length || filterResp.length || filterPaid.length)
-          ? `${filtered.length} resultado${filtered.length !== 1 ? "s" : ""} · Total: R$ ${moeda(filteredTotal)}`
+          ? `${filtered.length} resultado${filtered.length !== 1 ? "s" : ""} · Total: ${reais(filteredTotal)}`
           : null}
       />
 
@@ -394,8 +407,8 @@ export default function ExpenseList({
           <span className="text-xs font-black uppercase tracking-widest text-emerald-700 flex-1">
             {selecionados.length} selecionada{selecionados.length > 1 ? "s" : ""}
             <span className="text-emerald-600 font-bold normal-case tracking-normal">
-              {" · R$ "}
-              {moeda(soma(marcadas))}
+              {" · "}
+              {reais(soma(marcadas))}
             </span>
           </span>
           <button
@@ -451,7 +464,7 @@ export default function ExpenseList({
               <div className="flex-1 min-w-0">
                 <div className="flex items-start gap-2">
                   <p className="flex-1 min-w-0 text-sm font-bold text-slate-900 break-words">
-                    {expense.description || "—"}
+                    {expense.description || "Sem descrição"}
                     {!!expense.installment_total && expense.installment_total > 1 && (
                       <span title={`Parcela ${expense.installment_no} de ${expense.installment_total}`}
                         className="ml-1.5 text-[10px] font-bold text-indigo-600 bg-indigo-100 px-1.5 py-0.5 rounded-full whitespace-nowrap">
@@ -465,14 +478,14 @@ export default function ExpenseList({
                       <span className="ml-1.5 text-[10px] font-bold text-violet-700 bg-violet-100 px-1.5 py-0.5 rounded-full">Prevista</span>
                     )}
                   </p>
-                  <p className="text-sm font-black whitespace-nowrap">R$ {moeda(expense.value)}</p>
+                  <p className="text-sm font-black whitespace-nowrap">{reais(expense.value)}</p>
                 </div>
                 <p className="text-[12px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
                   <span className={cn("font-bold", vencida ? "text-red-600" : "text-slate-600")}>
-                    {vencida ? "Venceu " : ""}{expense.due_date ? format(parseISO(expense.due_date), "dd/MM/yyyy") : "—"}
+                    {vencida ? "Venceu " : ""}{expense.due_date ? format(parseISO(expense.due_date), "dd/MM/yyyy") : "Sem data"}
                   </span>
                   <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: cat?.color ?? "#cbd5e1" }} />
-                  <span>{cat?.name ?? "Sem categoria"} · {resp?.name ?? "—"}</span>
+                  <span>{cat?.name ?? "Sem categoria"} · {resp?.name ?? "Sem responsável"}</span>
                 </p>
                 {expense.notes && (
                   <p className="text-[11px] text-slate-400 italic mt-0.5 flex items-center gap-1">
@@ -532,20 +545,28 @@ export default function ExpenseList({
       )}
 
       {/* Relatórios do que está filtrado */}
-      <div className="flex gap-2">
-        <button onClick={generatePDF}
-          className="flex-1 flex items-center justify-center gap-1.5 bg-white border border-slate-200 px-3 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors">
-          <FileText size={14} /> PDF
-        </button>
-        <button onClick={exportCSV}
-          className="flex-1 flex items-center justify-center gap-1.5 bg-white border border-slate-200 px-3 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors">
-          <Download size={14} /> CSV
-        </button>
-        <button onClick={shareWhatsApp}
-          className="flex-1 flex items-center justify-center gap-1.5 bg-emerald-50 text-emerald-700 px-3 py-2.5 rounded-xl text-xs font-bold hover:bg-emerald-100 transition-colors">
-          <Share2 size={14} /> WhatsApp
-        </button>
+      <div>
+        <div className="flex gap-2">
+          {([["pdf", "PDF", FileText], ["csv", "CSV", Download], ["whatsapp", "WhatsApp", Share2]] as const).map(([f, nome, Icone]) => (
+            <button key={f} onClick={() => setEnvio(f)} disabled={!filtered.length}
+              aria-describedby={filtered.length ? undefined : "sem-itens"}
+              className={cn("flex-1 min-h-11 flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-bold border transition-colors",
+                "disabled:bg-slate-100 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed",
+                f === "whatsapp" ? "bg-emerald-50 text-emerald-700 border-emerald-100" : "bg-white border-slate-200")}>
+              <Icone size={14} /> {nome}
+            </button>
+          ))}
+        </div>
+        {!filtered.length && <p id="sem-itens" className="text-xs text-slate-600 mt-2 text-center">Não há despesas para exportar ou enviar. Mude o período ou os filtros.</p>}
       </div>
+
+      {envio && filtered.length > 0 && (
+        <ConfirmarEnvio formato={envio} itens={filtered} periodo={periodoTexto} filtros={filtrosLigados} antigas={antigas}
+          entradas={envio === "pdf" ? { qtd: filteredIncomes.length, total: filteredIncomeTotal } : undefined}
+          texto={envio === "whatsapp" ? textoWhatsApp(filtered, categories, periodoTexto) : undefined}
+          arquivo={envio === "whatsapp" ? undefined : nomeArquivo(envio === "pdf" ? "relatorio" : "despesas", recorte, envio)}
+          onConfirmar={confirmarEnvio} onFechar={() => setEnvio(null)} />
+      )}
 
       <ExpenseModal
         open={showModal}

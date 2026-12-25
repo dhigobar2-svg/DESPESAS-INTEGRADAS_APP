@@ -13,14 +13,16 @@ import ConfirmModal from "./ConfirmModal";
 import MultiSelect from "./MultiSelect";
 import IncomeModal from "./IncomeModal";
 import LancamentoRapido, { BotoesRapidos, type EntradaRapida } from "./LancamentoRapido";
+import { resumoDoMes, soma, type Explicacao } from "../lib/indicadores";
+import BotaoExplicar from "./Explicacao";
 import { entradasPrevistas, jaRecebida, resumoEntradas, type Entrada } from "../lib/entradas";
 
 type IncomeRow = Entrada;
 
 export default function Incomes() {
   const {
-    incomes, expenses, responsibles, incomeTypes, recurringIncomes, recurringSkips,
-    deleteItem, saveRecurringIncome, moeda,
+    incomes, expenses, recurring, responsibles, incomeTypes, recurringIncomes, recurringSkips,
+    deleteItem, saveRecurringIncome, reais,
   } = useData();
 
   const [selectedMonth,  setSelectedMonth]  = useState(new Date());
@@ -85,34 +87,37 @@ export default function Incomes() {
   const temFiltro = !!(busca || filtroTipo.length || filtroResp.length);
   const limparFiltros = () => { setBusca(""); setFiltroTipo([]); setFiltroResp([]); };
 
-  // Despesas do mês: total e o que já saiu de fato.
-  const [monthExpenses, monthPaid] = useMemo(() => {
-    const mes = format(selectedMonth, "yyyy-MM");
-    const l = expenses.filter(e => e.due_date?.startsWith(mes));
-    return [l.reduce((s, e) => s + e.value, 0), l.filter(e => e.paid).reduce((s, e) => s + e.value, 0)];
-  }, [expenses, selectedMonth]);
-
-  // Dinheiro com data futura não é saldo: entra só na previsão do mês.
+  // Balanço do mês inteiro, sem os filtros: buscar "salário" não muda o saldo da
+  // família. Mesma conta do início (lib/indicadores.ts).
+  const mesTela = format(selectedMonth, "yyyy-MM");
+  const b = useMemo(
+    () => resumoDoMes({ expenses, recurring, recurringSkips, incomes, recurringIncomes }, mesTela, hoje),
+    [expenses, recurring, recurringSkips, incomes, recurringIncomes, mesTela, hoje]);
+  // Só da lista na tela, já filtrada.
   const { recebido, aReceber, total: totalIncome } = resumoEntradas(displayedIncomes, hoje);
-  const saldoAtual = recebido - monthPaid;
-  const previsto   = totalIncome - monthExpenses;
   // Num mês que ainda não começou não há saldo, só previsão.
-  const mesFuturo  = format(selectedMonth, "yyyy-MM") > hoje.slice(0, 7);
-  const destaque   = mesFuturo ? previsto : saldoAtual;
-  const sinal = (v: number) => `${v < 0 ? "−" : ""}R$ ${moeda(Math.abs(v))}`;
+  const mesFuturo = mesTela > hoje.slice(0, 7);
+  const destaque  = mesFuturo ? b.previsto : b.saldoAtual;
+  const explica: Explicacao = {
+    titulo: mesFuturo ? "Previsto para o mês" : "Saldo atual",
+    periodo: `${format(selectedMonth, "MMMM 'de' yyyy", { locale: ptBR })}, do primeiro ao último dia.`,
+    inclui: "Entradas e despesas do mês, com parcelas e recorrentes. Não inclui sobra de meses anteriores nem o saldo do banco. Os filtros abaixo não mudam este quadro.",
+    conta: mesFuturo
+      ? "Tudo o que vai entrar menos todas as despesas do mês."
+      : "Saldo atual = recebido até hoje menos despesas já pagas. Previsto no fim do mês = todas as entradas menos todas as despesas, pagas ou não.",
+  };
 
   // Comparativo com o mês anterior: um número solto não diz se o mês foi bom.
   const totalMesAnterior = useMemo(() => {
     const anterior = subMonths(selectedMonth, 1);
     const start = startOfMonth(anterior);
     const end   = endOfMonth(anterior);
-    return incomes
-      .filter(i => { try { return isWithinInterval(parseISO(i.date), { start, end }); } catch { return false; } })
-      .reduce((s, i) => s + i.value, 0);
+    return soma(incomes
+      .filter(i => { try { return isWithinInterval(parseISO(i.date), { start, end }); } catch { return false; } }));
   }, [incomes, selectedMonth]);
 
   const variacao = totalMesAnterior > 0
-    ? ((totalIncome - totalMesAnterior) / totalMesAnterior) * 100
+    ? ((b.entradas - totalMesAnterior) / totalMesAnterior) * 100
     : null;
 
   const openAdd  = () => { setEditingIncome(null); setShowModal(true); };
@@ -161,34 +166,37 @@ export default function Incomes() {
 
       {/* Balanço do mês */}
       <div className="card p-5">
-        <p className="text-xs font-bold text-slate-500">{mesFuturo ? "Previsto para o mês" : "Saldo atual"}</p>
-        <p className={cn("text-2xl font-black tracking-tight", destaque >= 0 ? "text-emerald-600" : "text-red-600")}>{sinal(destaque)}</p>
+        <div className="flex items-start justify-between">
+          <p className="text-xs font-bold text-slate-600">{mesFuturo ? "Previsto para o mês" : "Saldo atual"}</p>
+          <BotaoExplicar explica={explica} valor={reais(destaque)} className="-mt-3 -mr-3" />
+        </div>
+        <p className={cn("text-2xl font-black tracking-tight", destaque >= 0 ? "text-emerald-600" : "text-red-600")}>{reais(destaque)}</p>
         <p className="text-[11px] text-slate-500">
-          {mesFuturo ? "o que vai entrar − despesas do mês" : "recebido até hoje − despesas já pagas"}
+          {mesFuturo ? "o que vai entrar menos as despesas do mês" : "recebido até hoje menos despesas já pagas"}
         </p>
         <dl className="mt-3 pt-3 border-t border-slate-100 space-y-1.5 text-sm">
           {[
-            { r: "Recebido",           v: recebido,      c: "text-emerald-600" },
-            { r: "A receber",          v: aReceber,      c: "text-violet-600" },
-            { r: "Despesas pagas",     v: monthPaid,     c: "text-slate-700" },
-            { r: "Despesas em aberto", v: monthExpenses - monthPaid, c: "text-amber-600" },
+            { r: "Recebido",           v: b.recebido, c: "text-emerald-600" },
+            { r: "A receber",          v: b.aReceber, c: "text-violet-600" },
+            { r: "Despesas pagas",     v: b.pago,     c: "text-slate-700" },
+            { r: "Despesas em aberto", v: b.aberto,   c: "text-amber-600" },
           ].map(x => (
             <div key={x.r} className="flex justify-between gap-3">
               <dt className="text-slate-600 font-medium">{x.r}</dt>
-              <dd className={cn("font-black whitespace-nowrap", x.c)}>R$ {moeda(x.v)}</dd>
+              <dd className={cn("font-black whitespace-nowrap", x.c)}>{reais(x.v)}</dd>
             </div>
           ))}
           {!mesFuturo && <div className="flex justify-between gap-3 pt-2 border-t border-slate-100">
             <dt className="font-bold text-slate-700">Previsto no fim do mês</dt>
-            <dd className={cn("font-black whitespace-nowrap", previsto >= 0 ? "text-emerald-600" : "text-red-600")}>{sinal(previsto)}</dd>
+            <dd className={cn("font-black whitespace-nowrap", b.previsto >= 0 ? "text-emerald-600" : "text-red-600")}>{reais(b.previsto)}</dd>
           </div>}
         </dl>
         {variacao !== null && Math.abs(variacao) >= 1 && (
           <p className={cn("text-[12px] font-bold mt-2 flex items-center gap-1",
             variacao > 0 ? "text-emerald-600" : "text-amber-600")}>
-            {variacao > 0 ? "▲" : "▼"} {Math.abs(variacao).toFixed(0)}% em entradas vs. o mês anterior
+            {variacao > 0 ? "▲" : "▼"} {Math.abs(variacao).toFixed(0)}% em entradas em relação ao mês anterior
             <span className="text-slate-400 font-medium">
-              (R$ {moeda(totalMesAnterior)})
+              ({reais(totalMesAnterior)})
             </span>
           </p>
         )}
@@ -219,7 +227,7 @@ export default function Incomes() {
         {temFiltro && (
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-slate-500 font-medium">
-              {displayedIncomes.length} entrada{displayedIncomes.length === 1 ? "" : "s"} · R$ {moeda(totalIncome)}
+              {displayedIncomes.length} entrada{displayedIncomes.length === 1 ? "" : "s"} · {reais(totalIncome)}
             </span>
             <button onClick={limparFiltros} className="text-xs text-emerald-600 font-bold hover:underline shrink-0">
               Limpar filtros
@@ -248,8 +256,8 @@ export default function Incomes() {
               {format(selectedMonth, "MMMM yyyy", { locale: ptBR })}
             </span>
             <span className="text-right">
-              <span className="block text-sm font-black text-emerald-600">R$ {moeda(recebido)}</span>
-              {aReceber > 0 && <span className="block text-[11px] font-bold text-violet-600">+ R$ {moeda(aReceber)} a receber</span>}
+              <span className="block text-sm font-black text-emerald-600">{reais(recebido)}</span>
+              {aReceber > 0 && <span className="block text-[11px] font-bold text-violet-600">+ {reais(aReceber)} a receber</span>}
             </span>
           </div>
 
@@ -315,7 +323,7 @@ export default function Incomes() {
                   {/* Value + actions */}
                   <div className="flex flex-col items-end gap-1.5 shrink-0">
                     <p className={cn("text-sm font-black", futura ? "text-violet-600" : "text-emerald-600")}>
-                      R$ {moeda(inc.value)}
+                      {reais(inc.value)}
                     </p>
                     <div className="flex items-center gap-1">
                       <button

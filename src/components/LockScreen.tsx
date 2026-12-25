@@ -86,7 +86,7 @@ export default function LockScreen() {
         </form>
 
         <p className="text-[11px] text-slate-400 text-center mt-5 leading-relaxed">
-          A senha fica guardada neste aparelho — você só precisa digitar uma vez.
+          A senha fica guardada neste aparelho. Você só precisa digitar uma vez.
         </p>
       </motion.div>
     </div>

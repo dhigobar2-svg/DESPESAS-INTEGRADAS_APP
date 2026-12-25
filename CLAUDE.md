@@ -42,9 +42,16 @@ belongs in *both* `server.ts` and `netlify/functions/api.mts`.
 │   │   ├── Settings.tsx       # Profile, categories, responsibles, budgets, income types,
 │   │   │                      # notifications, JSON backup export/restore
 │   │   ├── FilterBar.tsx      # Shared filter controls
+│   │   ├── Explicacao.tsx     # "Entenda" button + sheet for every indicator
+│   │   ├── EstadoDados.tsx    # Loading skeletons, load failure, offline/slow banner
+│   │   ├── ConfirmarEnvio.tsx # Mandatory preview before PDF/CSV/WhatsApp
 │   │   ├── ConfirmModal.tsx   # Confirm dialog (tone: "danger" | "primary")
 │   │   └── Toast.tsx          # Toast notifications
 │   └── lib/
+│       ├── indicadores.ts # Every indicator: calculation + explanation (pure, tested)
+│       ├── exportar.ts    # Period label, file names, CSV, WhatsApp text (pure, tested)
+│       ├── menu.ts        # The fixed list of screens (menu, titles, history)
+│       ├── instalar.ts    # Browser install prompt ("Baixar o app" in Settings)
 │       └── utils.ts       # cn(), generateId(), formatCurrency(), recurringDueDate(),
 │                          # isRecurringCovered(), compressImage(), …
 ├── netlify/
@@ -348,9 +355,9 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
   `••••` across the whole app. State lives in `DataContext`
   (`valoresOcultos` / `alternarValores`), persisted per device in localStorage
   (`ocultar_valores`) and **never synced**.
-  **Render every on-screen amount through `moeda(valor)` from `useData()`**, not
-  `formatCurrency` — same contract (no `R$` prefix), so `R$ {moeda(v)}` is the
-  usual call. Two deliberate exceptions keep `formatCurrency`:
+  **Render every on-screen amount through `reais(valor, sinal?)` from `useData()`**
+  (includes `R$` and the sign: `-R$ 10,00`); `moeda(valor)` is the same without the
+  prefix. Two deliberate exceptions use `formatCurrency` / `formatarReais`:
   **what the user is typing** (`CurrencyInput`, `ExpenseModal`, budget fields in
   Settings) and **what the user exports** (PDF/CSV/WhatsApp in `ExpenseList`) —
   masking either would defeat the purpose. Percentages and chart bar *lengths*
@@ -418,7 +425,17 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
   `server.ts` uses an interval. One notice per device per day.
 - `mutacoes` counter: a `/api/data` response that started before a local change is
   discarded and refetched, otherwise it would hide what was just saved.
-- `npm test` runs parser, due-date and Postgres (PGlite) tests.
+- **Data state** (`estadoDados` in `DataContext`): `carregando` | `pronto` | `salvos` |
+  `erro`. Never render an amount or an "empty" message while `carregando`/`erro`; `salvos`
+  shows the local copy with `FaixaDados` saying when it was updated.
+- **Indicators**: calculate only in `lib/indicadores.ts`, so Home, Visão Geral and
+  Entradas agree. Each one needs an `Explicacao` (período, o que entra, como é calculado);
+  a test fails if one is missing. Sums go through `soma()`/`centavos()`: no `-0,00`.
+- **Exports**: disabled when the list is empty; always go through `ConfirmarEnvio`.
+- **Menu**: only `TELAS` in `lib/menu.ts`, same for everybody and every state. "Baixar o
+  app" lives in Settings and shows only when installing is really possible.
+- No em dash in interface text (test-enforced).
+- `npm test` runs indicator, export, menu, parser, due-date and Postgres (PGlite) tests.
 
 ### Other conventions in the data layer
 
@@ -437,7 +454,7 @@ All state and sync logic lives in `DataProvider`; components consume it via `use
 ## Key Conventions
 
 1. **All UI text is in Brazilian Portuguese.** Keep new UI strings in pt-BR.
-2. **Currency is BRL (R$).** Format values with `formatCurrency()` from `src/lib/utils.ts`.
+2. **Currency is BRL (R$).** On screen use `reais()` from `useData()`; `formatCurrency()`/`formatarReais()` (`src/lib/utils.ts`) for typed and exported values.
 3. **Dates are local-timezone ISO strings** (`yyyy-MM-dd`) in storage. Always derive
    "today" with `format(new Date(), "yyyy-MM-dd")` (date-fns, local) — **never
    `toISOString()`**, which is UTC and flips the date at 21:00 in Brazil (UTC-3).

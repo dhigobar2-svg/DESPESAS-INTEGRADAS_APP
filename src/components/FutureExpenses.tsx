@@ -9,6 +9,8 @@ import {
 import { useData } from "../context/DataContext";
 import { cn, buildSkipSet } from "../lib/utils";
 import { contasEmAberto, diasEntre, materializar, somarDias, type Conta } from "../lib/vencimentos";
+import { soma, type Explicacao } from "../lib/indicadores";
+import BotaoExplicar from "./Explicacao";
 import { Expense } from "../types";
 import ExpenseModal from "./ExpenseModal";
 import ConfirmModal from "./ConfirmModal";
@@ -31,7 +33,7 @@ interface Props {
 export default function FutureExpenses({ filter }: Props) {
   const {
     expenses, categories, responsibles, recurring, recurringSkips,
-    togglePaid, deleteItem, lancarDespesas, pularOcorrencia, moeda,
+    togglePaid, deleteItem, lancarDespesas, pularOcorrencia, reais,
   } = useData();
   const [showModal,       setShowModal]       = useState(false);
   const [editingExp,      setEditingExp]      = useState<Expense | null>(null);
@@ -70,9 +72,19 @@ export default function FutureExpenses({ filter }: Props) {
   const filteredGrouped: Record<string, Conta[]> = {};
   for (const e of futuras) (filteredGrouped[e.due_date.slice(0, 7)] ??= []).push(e);
 
-  const soma         = (l: Conta[]) => l.reduce((s, e) => s + e.value, 0);
   const monthCount   = Object.keys(filteredGrouped).length;
   const confirmLabel = expenses.find(e => e.id === confirmId)?.description ?? "";
+
+  const br = (d: string) => d.split("-").reverse().join("/");
+  const janela = filtro === "upcoming" ? `De hoje até ${br(in7days)}.` : filtro === "pending" ? `De hoje até ${br(fimDoMes(0))}.` : `De hoje até ${br(ate)}.`;
+  const explicaVencidas: Explicacao = {
+    titulo: "Vencidas", periodo: `Vencimento antes de hoje, ${br(todayStr)}, de qualquer mês.`,
+    inclui: filtro === "recurring" ? "Só recorrentes não pagas, por causa do filtro escolhido." : "Todas as contas não pagas. Elas aparecem em qualquer filtro, para nenhuma ser esquecida.",
+    conta: "Soma do valor de cada conta. O número ao lado do nome é a quantidade." };
+  const explicaAVencer: Explicacao = {
+    titulo: "A vencer", periodo: filtro === "overdue" ? "O filtro Vencidas não mostra contas a vencer." : janela,
+    inclui: filtro === "recurring" ? "Só recorrentes não pagas, já lançadas ou previstas." : "Contas não pagas: avulsas, parcelas e recorrentes, já lançadas ou previstas.",
+    conta: "Soma do valor de cada conta. O número ao lado do nome é a quantidade." };
 
   // ── Shared expense row renderer ───────────────────────────────────────────────
   const renderExpenseRow = (e: FutureEntry, isOverdueSection = false) => {
@@ -125,7 +137,7 @@ export default function FutureExpenses({ filter }: Props) {
           <div className="flex items-center gap-2 mt-0.5">
             <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: cat?.color ?? "#94a3b8" }} />
             <p className="text-[11px] text-slate-500 uppercase font-medium">
-              {cat?.name ?? "—"} · {resp?.name ?? "—"}
+              {cat?.name ?? "Sem categoria"} · {resp?.name ?? "Sem responsável"}
             </p>
           </div>
           {!e.isVirtual && e.notes && (
@@ -159,7 +171,7 @@ export default function FutureExpenses({ filter }: Props) {
 
         {/* Value + actions */}
         <div className="flex flex-col items-end gap-1.5 shrink-0">
-          <p className="text-sm font-black text-slate-900">R$ {moeda(e.value)}</p>
+          <p className="text-sm font-black text-slate-900">{reais(e.value)}</p>
           <div className="flex items-center gap-1">
             <button
               onClick={() => {
@@ -230,14 +242,20 @@ export default function FutureExpenses({ filter }: Props) {
       {/* Summary cards */}
       <div className="grid grid-cols-2 gap-3">
         <div className={cn("card p-4", filteredOverdue.length > 0 && "border-red-200 bg-red-50/50")}>
-          <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-1">Vencidas · {filteredOverdue.length}</p>
+          <div className="flex items-start justify-between">
+            <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">Vencidas · {filteredOverdue.length}</p>
+            <BotaoExplicar explica={explicaVencidas} className="-mt-3 -mr-3" />
+          </div>
           <p className={cn("text-lg min-[400px]:text-xl font-black tracking-tight", filteredOverdue.length ? "text-red-600" : "text-slate-800")}>
-            R$ {moeda(soma(filteredOverdue))}
+            {reais(soma(filteredOverdue))}
           </p>
         </div>
         <div className="card p-4">
-          <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-1">A vencer · {futuras.length}</p>
-          <p className="text-lg min-[400px]:text-xl font-black tracking-tight text-slate-800">R$ {moeda(soma(futuras))}</p>
+          <div className="flex items-start justify-between">
+            <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">A vencer · {futuras.length}</p>
+            <BotaoExplicar explica={explicaAVencer} className="-mt-3 -mr-3" />
+          </div>
+          <p className="text-lg min-[400px]:text-xl font-black tracking-tight text-slate-800">{reais(soma(futuras))}</p>
         </div>
       </div>
 
@@ -265,7 +283,7 @@ export default function FutureExpenses({ filter }: Props) {
                   </span>
                 </div>
                 <span className="text-sm font-black text-white">
-                  R$ {moeda(filteredOverdue.reduce((s, e) => s + e.value, 0))}
+                  {reais(soma(filteredOverdue))}
                 </span>
               </div>
               <div className="divide-y divide-slate-50">
@@ -278,7 +296,7 @@ export default function FutureExpenses({ filter }: Props) {
           {Object.entries(filteredGrouped).map(([month, exps]: [string, FutureEntry[]]) => {
             const [yearStr, monthStr] = month.split("-");
             const monthDate  = new Date(parseInt(yearStr), parseInt(monthStr) - 1, 1);
-            const monthTotal = exps.reduce((s, e) => s + e.value, 0);
+            const monthTotal = soma(exps);
 
             return (
               <div key={month} className="card overflow-hidden">
@@ -288,7 +306,7 @@ export default function FutureExpenses({ filter }: Props) {
                     {format(monthDate, "MMMM yyyy", { locale: ptBR })}
                   </span>
                   <span className="text-sm font-black text-red-500">
-                    R$ {moeda(monthTotal)}
+                    {reais(monthTotal)}
                   </span>
                 </div>
                 <div className="divide-y divide-slate-50">

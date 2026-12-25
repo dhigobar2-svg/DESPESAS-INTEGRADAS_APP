@@ -288,8 +288,21 @@ export function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).substr(2, 5);
 }
 
+/**
+ * Arredonda para centavos e elimina o "zero negativo". Somar e subtrair valores
+ * quebrados deixa sobras como -0,00000000001, que a tela mostrava como
+ * "R$ -0,00" e em vermelho. Use antes de comparar com zero.
+ */
+export const centavos = (value: number): number => Math.round((Number(value) || 0) * 100) / 100 || 0;
+
 export function formatCurrency(value: number): string {
-  return value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return centavos(value).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** Valor completo, no padrão único do app: "R$ 10,00", "-R$ 10,00" e, com `sinal`, "+R$ 10,00". */
+export function formatarReais(value: number, sinal = false): string {
+  const c = centavos(value);
+  return `${c < 0 ? "-" : sinal && c > 0 ? "+" : ""}R$ ${formatCurrency(Math.abs(c))}`;
 }
 
 /**

@@ -219,7 +219,7 @@ export default function IncomeModal({ open, editing, onClose }: Props) {
                     onChange={e => setForm(f => ({ ...f, responsible_id: e.target.value }))}
                     className="input"
                   >
-                    <option value="">— nenhum —</option>
+                    <option value="">Nenhum</option>
                     {responsibles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                   </select>
                 </div>

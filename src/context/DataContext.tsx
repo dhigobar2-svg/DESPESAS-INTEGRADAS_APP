@@ -10,12 +10,14 @@ import {
 } from "../types";
 import {
   generateId, compressImage, isRecurringIncomeCovered, buildSkipSet,
-  findRecurringDuplicates, sha256Hex, ocorrenciasNoMes, chaveOcorrencia, chaveDaLinha, formatCurrency,
+  findRecurringDuplicates, sha256Hex, ocorrenciasNoMes, chaveOcorrencia, chaveDaLinha, formatCurrency, formatarReais,
 } from "../lib/utils";
 import { materializar, ocorrenciasPrevistas, type Conta } from "../lib/vencimentos";
 import { avisarNoAparelho, renovarInscricao } from "../lib/pushCliente";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
+
+export type EstadoDados = "carregando" | "pronto" | "salvos" | "erro";
 
 interface DataContextValue {
   // State
@@ -34,6 +36,20 @@ interface DataContextValue {
   isConnected:  boolean;
   realtime:     boolean;
   serverReachable: boolean;
+  /**
+   * Situação dos números na tela. Nenhum total aparece em "carregando" nem em
+   * "erro": zero só é mostrado quando é um zero de verdade.
+   *  - carregando: a primeira resposta ainda não chegou
+   *  - pronto:     vieram do servidor
+   *  - salvos:     cópia deste aparelho (sem internet, servidor fora ou lento)
+   *  - erro:       não veio nada e o aparelho não tem cópia
+   */
+  estadoDados:  EstadoDados;
+  /** A primeira carga passou de alguns segundos. */
+  demorando:    boolean;
+  /** Última resposta do servidor (ISO), para dizer a idade dos dados salvos. */
+  atualizadoEm: string;
+  recarregar:   () => Promise<void>;
   /** true quando o servidor exige senha e este aparelho ainda não entrou. */
   needsAuth:    boolean;
   /** true quando este aparelho tem senha guardada (permite bloquear). */
@@ -54,6 +70,8 @@ interface DataContextValue {
    * ali o valor real é justamente o que se quer.
    */
   moeda: (valor: number) => string;
+  /** Valor completo ("-R$ 10,00"), também respeitando o "ocultar valores". */
+  reais: (valor: number, sinal?: boolean) => string;
 
   // Handlers
   saveExpense:      (expense: Expense, isEdit: boolean, toastMsg?: string) => void;
@@ -127,6 +145,11 @@ function lsGet<T>(key: string, fallback: T): T {
 function lsSet(key: string, value: unknown) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* quota */ }
 }
+
+/** Este aparelho já recebeu os dados alguma vez (mesmo que a lista fosse vazia). */
+const temCopiaLocal = () => {
+  try { return localStorage.getItem("expenses") !== null || localStorage.getItem("incomes") !== null; } catch { return false; }
+};
 
 // ─── Pending-sync queue ───────────────────────────────────────────────────────
 // Rows that still need to reach the server, keyed by payload table then row id.
@@ -268,17 +291,20 @@ function removePendingRow(payloadTable: PayloadTable, id: string) {
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
 export function DataProvider({ children }: { children: ReactNode }) {
-  const [expenses,     setExpenses]     = useState<Expense[]>([]);
-  const [categories,   setCategories]   = useState<Category[]>([]);
-  const [responsibles, setResponsibles] = useState<Responsible[]>([]);
-  const [profile,      setProfile]      = useState<UserProfile>({ name: "Família" });
-  const [budgets,      setBudgets]      = useState<Budget[]>([]);
-  const [recurring,    setRecurring]    = useState<RecurringExpense[]>([]);
-  const [incomes,         setIncomes]         = useState<Income[]>([]);
-  const [incomeTypes,     setIncomeTypes]     = useState<IncomeType[]>([]);
-  const [recurringIncomes, setRecurringIncomes] = useState<RecurringIncome[]>([]);
-  const [recurringSkips,  setRecurringSkips]  = useState<RecurringSkip[]>([]);
-  const [notes,           setNotes]           = useState<Note[]>([]);
+  // Começa pela cópia do aparelho, mas a tela só a mostra quando `fase` permitir.
+  // Começar vazio fazia um lançamento feito durante a carga sobrescrever a cópia
+  // local inteira com uma linha só.
+  const [expenses,     setExpenses]     = useState<Expense[]>(() => lsGet("expenses", []));
+  const [categories,   setCategories]   = useState<Category[]>(() => lsGet("categories", []));
+  const [responsibles, setResponsibles] = useState<Responsible[]>(() => lsGet("responsibles", []));
+  const [profile,      setProfile]      = useState<UserProfile>(() => lsGet<UserProfile | null>("profile", null) ?? { name: "Família" });
+  const [budgets,      setBudgets]      = useState<Budget[]>(() => lsGet("budgets", []));
+  const [recurring,    setRecurring]    = useState<RecurringExpense[]>(() => lsGet("recurring", []));
+  const [incomes,         setIncomes]         = useState<Income[]>(() => lsGet("incomes", []));
+  const [incomeTypes,     setIncomeTypes]     = useState<IncomeType[]>(() => lsGet("incomeTypes", []));
+  const [recurringIncomes, setRecurringIncomes] = useState<RecurringIncome[]>(() => lsGet("recurringIncomes", []));
+  const [recurringSkips,  setRecurringSkips]  = useState<RecurringSkip[]>(() => lsGet("recurringSkips", []));
+  const [notes,           setNotes]           = useState<Note[]>(() => lsGet("notes", []));
   const [isOnline,     setIsOnline]     = useState(navigator.onLine);
   const [isConnected,  setIsConnected]  = useState(false);
   // false = backend sem Socket.IO (serverless): atualizamos por polling, e a
@@ -287,6 +313,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // false when online but the API isn't reachable (e.g. deployed to a static
   // host with no backend) — the app then runs in local-only mode.
   const [serverReachable, setServerReachable] = useState(true);
+  const [fase,         setFase]         = useState<EstadoDados>("carregando");
+  const faseRef = useRef<EstadoDados>("carregando");
+  faseRef.current = fase;
+  const [demorando,    setDemorando]    = useState(false);
+  const [atualizadoEm, setAtualizadoEm] = useState<string>(() => lsGet<string>("dados_em", ""));
   const [pendingCount, setPendingCount] = useState(0);
   const [needsAuth,    setNeedsAuth]    = useState(false);
   const [authEnabled,  setAuthEnabled]  = useState(() => !!getAuthToken());
@@ -384,8 +415,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     conflitosRef.current = 0;
     fetchDataRef.current();
     addToast("info", n === 1
-      ? "Uma alteração sua era mais antiga que a versão em outro aparelho — mantivemos a mais recente."
-      : `${n} alterações suas eram mais antigas que as de outro aparelho — mantivemos as mais recentes.`);
+      ? "Uma alteração sua era mais antiga que a versão em outro aparelho. Mantivemos a mais recente."
+      : `${n} alterações suas eram mais antigas que as de outro aparelho. Mantivemos as mais recentes.`);
   }, [addToast]);
 
   const flushPending = useCallback(async (): Promise<boolean> => {
@@ -442,7 +473,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (!pendingIsEmpty(getPending())) scheduleFlush(30_000);
       return pendingIsEmpty(getPending());
     } catch (err) {
-      console.error("Sync falhou — alterações mantidas na fila para reenvio", err);
+      console.error("Sync falhou: alterações mantidas na fila para reenvio", err);
       scheduleFlush(10_000);
       return false;
     } finally {
@@ -622,7 +653,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   // ── Fetch ─────────────────────────────────────────────────────────────────────
 
-  const fetchData = useCallback(async (onSuccess?: () => void) => {
+  /** Devolve true quando os números na tela passaram a ser os do servidor. */
+  const fetchData = useCallback(async (onSuccess?: () => void): Promise<boolean> => {
+    let semAcesso = false;
     try {
       // Push pending local changes (and replay queued deletes) BEFORE pulling,
       // so the server snapshot we apply already contains them and can't
@@ -632,11 +665,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
       const versao = mutacoes;
       const res = await apiFetch("/api/data");
+      semAcesso = res.status === 401;
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
       setServerReachable(true);
       // Algo mudou aqui enquanto a resposta vinha: ela está velha, busca outra.
-      if (versao !== mutacoes) { setTimeout(() => fetchDataRef.current(onSuccess), 400); return; }
+      if (versao !== mutacoes) { setTimeout(() => fetchDataRef.current(onSuccess), 400); return true; }
 
       // Este backend empurra atualizações (Socket.IO) ou precisamos de polling?
       configureRealtime((data as { meta?: { realtime?: boolean } }).meta?.realtime !== false);
@@ -756,6 +790,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
       lsSet("recurringSkips",   recSkips);
       lsSet("notes",            nts);
 
+      const agora = new Date().toISOString();
+      lsSet("dados_em", agora);
+      setAtualizadoEm(agora);
+      setDemorando(false);
+      setFase("pronto");
+
       onSuccess?.();
 
       // Envia agora o que acabou de ser adotado (a fila já está refletida na tela).
@@ -763,10 +803,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
         addToast("success", "Dados deste aparelho enviados para o servidor.");
         flushPending();
       }
+      return true;
     } catch (err) {
       console.error("Fetch failed, using local data", err);
       // Online but the API didn't respond → no backend here (local-only mode).
       if (navigator.onLine) setServerReachable(false);
+      // Falta a senha: a tela de bloqueio assume e a carga recomeça depois dela.
+      if (!semAcesso) {
+        setDemorando(false);
+        setFase(temCopiaLocal() ? "salvos" : "erro");
+      }
       setExpenses(    lsGet("expenses",     []));
       setCategories(  lsGet("categories",   []));
       setResponsibles(lsGet("responsibles", []));
@@ -799,6 +845,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         ];
         setIncomeTypes(its); lsSet("incomeTypes", its);
       }
+      return false;
     }
   }, [applyRecurring, applyRecurringIncomes, syncWithServer, flushPending, flushPendingDeletes,
       enqueueDelete, configureRealtime, adoptLocalData, addToast]);
@@ -810,12 +857,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // so the user can drain the queue (or learn why it isn't draining).
   const forceSync = useCallback(async () => {
     if (!navigator.onLine) {
-      addToast("info", "Sem conexão — as alterações serão enviadas ao reconectar.");
+      addToast("info", "Sem conexão. As alterações serão enviadas ao reconectar.");
       return;
     }
     await flushPendingDeletes();
     await flushPending();
-    await fetchData();
+    if (!await fetchData()) {
+      addToast("error", "Ainda não conseguimos falar com o servidor. Tente de novo em instantes.");
+      return;
+    }
     const remaining = countPendingChanges();
     if (remaining === 0) {
       addToast("success", "Tudo sincronizado!");
@@ -824,6 +874,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
   }, [flushPendingDeletes, flushPending, fetchData, addToast]);
 
+  const recarregar = useCallback(async () => {
+    if (faseRef.current === "erro") setFase("carregando");
+    setDemorando(false);
+    await fetchData();
+  }, [fetchData]);
+
+  // Rede fraca: depois de alguns segundos avisa que está demorando e, se este
+  // aparelho já entrou antes, mostra a cópia salva enquanto a resposta não vem.
+  // Sem senha guardada só avisa: não dá para saber se o acesso é liberado.
+  useEffect(() => {
+    if (fase !== "carregando" || needsAuth) return;
+    const t = setTimeout(() => {
+      if (getAuthToken() && temCopiaLocal()) setFase("salvos"); else setDemorando(true);
+    }, 8000);
+    return () => clearTimeout(t);
+  }, [fase, needsAuth, demorando]);
+
   // ── Notificações ─────────────────────────────────────────────────────────────
   // O aviso diário vem do servidor (Web Push) e chega com o app fechado. Aqui só
   // mantemos a inscrição em dia; sem servidor de push, o próprio app avisa ao
@@ -831,12 +898,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const avisoRef = useRef("");
   useEffect(() => {
     const chave = `${deviceUser}|${expenses.length > 0}|${serverReachable}`;
-    if (!expenses.length || needsAuth || avisoRef.current === chave) return;
+    if (!expenses.length || fase === "carregando" || needsAuth || avisoRef.current === chave) return;
     avisoRef.current = chave;
     const dados = { expenses, recurring, recurringSkips, responsibles };
     renovarInscricao(deviceUser, apiFetch).then(ativa => { if (!ativa) avisarNoAparelho(dados, deviceUser); });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expenses, deviceUser, needsAuth, serverReachable]);
+  }, [expenses, deviceUser, needsAuth, serverReachable, fase]);
 
   // One-time migration of device-local notes (legacy "despesas_notes") to the
   // synced server store, so existing notes aren't lost.
@@ -909,8 +976,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         || !pendingIsEmpty(getPending());
       await flushPendingRef.current();
       await flushPendingDeletes();
-      await fetchData();
-      addToast("success", hadPending ? "Alterações offline sincronizadas!" : "Reconectado — dados sincronizados.");
+      if (await fetchData()) addToast("success", hadPending ? "Alterações offline sincronizadas!" : "Conexão de volta. Dados atualizados.");
     };
     const onOffline = () => setIsOnline(false);
     window.addEventListener("online",  onOnline);
@@ -1044,7 +1110,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [syncWithServer, addToast]);
 
   const pularOcorrencia = useCallback((
-    conta: Conta, mensagem = "Esta ocorrência foi ignorada — as próximas continuam.",
+    conta: Conta, mensagem = "Esta ocorrência foi ignorada. As próximas continuam.",
   ) => {
     const tpl = recurring.find(x => x.id === conta.recurring_id);
     if (!tpl) return;
@@ -1428,13 +1494,22 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [valoresOcultos],
   );
 
+  const reais = useCallback(
+    (valor: number, sinal = false) => (valoresOcultos ? "R$ ••••" : formatarReais(valor, sinal)).replace("R$ ", "R$\u00A0"),
+    [valoresOcultos],
+  );
+
+  // Lançou algo depois de uma falha: esse item já pode ser mostrado, com o aviso.
+  const estadoDados: EstadoDados = fase === "erro" && (expenses.length || incomes.length) ? "salvos" : fase;
+
   const value: DataContextValue = {
     expenses, categories, responsibles, profile, budgets, recurring,
     incomes, incomeTypes, recurringIncomes, recurringSkips, notes,
     isOnline, isConnected, realtime, serverReachable, needsAuth, authEnabled,
     deviceUser, setDeviceUser,
     pendingCount, toasts,
-    valoresOcultos, alternarValores, moeda,
+    valoresOcultos, alternarValores, moeda, reais,
+    estadoDados, demorando, atualizadoEm, recarregar,
     saveExpense, lancarDespesas, lancarEntradas, pularOcorrencia, deleteItem, excluirVarias, togglePaid, marcarPagas, forceSync, signIn, signOut, saveProfile,
     saveCategory, saveResponsible, saveBudget, saveRecurring,
     saveIncome, saveIncomeType, saveRecurringIncome, saveNote, restoreBackup,

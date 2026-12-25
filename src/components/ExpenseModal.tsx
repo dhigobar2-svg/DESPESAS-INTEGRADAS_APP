@@ -132,7 +132,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
       // Turned off: stop the recurrence (past entries are kept).
       if (linked && linked.active) {
         saveRecurring({ ...linked, active: 0 }, true, expense.id);
-        addToast("info", "Recorrência desativada — não será mais lançada nos próximos meses.");
+        addToast("info", "Recorrência desativada. Não será mais lançada nos próximos meses.");
       }
     }
 
@@ -315,7 +315,7 @@ export default function ExpenseModal({ open, editing, defaultValues, onClose }: 
                       Com este lançamento, <span className="font-black">
                         {categories.find(c => c.id === categoriaId)?.name}
                       </span>{" "}
-                      chega a R$ {formatCurrency(totalComEste)} em {rotuloMes(mesLancamento)} —
+                      chega a R$ {formatCurrency(totalComEste)} em {rotuloMes(mesLancamento)},
                       acima do orçamento de R$ {formatCurrency(orcamento.limit_value)}.
                     </p>
                   </div>

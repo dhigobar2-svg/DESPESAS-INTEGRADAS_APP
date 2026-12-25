@@ -66,7 +66,7 @@ export default function NotificacoesConfig() {
           {ativo ? (
             <div className="flex gap-2">
               <button disabled={ocupado} className="btn-primary flex-1 flex items-center justify-center gap-1.5 disabled:opacity-50"
-                onClick={() => fazer(() => testarAvisos(apiFetch), "Aviso enviado — deve chegar em instantes.")}>
+                onClick={() => fazer(() => testarAvisos(apiFetch), "Aviso enviado. Deve chegar em instantes.")}>
                 {ocupado ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Enviar teste
               </button>
               <button disabled={ocupado} className="btn-secondary flex items-center justify-center gap-1.5 disabled:opacity-50"

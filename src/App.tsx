@@ -6,10 +6,12 @@ import {
   TrendingUp, NotebookPen, Loader2, UploadCloud,
   AlertTriangle, Wallet, Coins, Eye, EyeOff, Clock, ArrowDown, TrendingDown, CalendarClock, CalendarSync,
 } from "lucide-react";
-import { DataProvider, useData } from "./context/DataContext";
-import { cn, buildSkipSet } from "./lib/utils";
-import { resumoEntradas } from "./lib/entradas";
-import { contasEmAberto, somarDias, valorMensal } from "./lib/vencimentos";
+import { DataProvider, useData, type EstadoDados } from "./context/DataContext";
+import { cn, rotuloMes } from "./lib/utils";
+import { explicarInicio, resumoInicio, type Explicacao } from "./lib/indicadores";
+import { TELAS, ehTela, tituloTela, type Tab, type TelaId } from "./lib/menu";
+import BotaoExplicar from "./components/Explicacao";
+import { EsqueletoResumo, EsqueletoTela, FaixaDados, FalhaAoCarregar } from "./components/EstadoDados";
 import Toast from "./components/Toast";
 import LockScreen from "./components/LockScreen";
 import QuemUsa from "./components/QuemUsa";
@@ -24,17 +26,12 @@ const Incomes           = lazy(() => import("./components/Incomes"));
 const Notes             = lazy(() => import("./components/Notes"));
 const Settings          = lazy(() => import("./components/Settings"));
 
-type Tab = "menu" | "overview" | "expenses" | "incomes" | "notes" | "settings";
-
-// Título exibido no cabeçalho verde de cada tela interna. As telas não repetem
-// mais esse título no corpo — ele vive só aqui.
-const TITULO_TELA: Record<Tab, string> = {
-  menu:     "Despesas Integradas",
-  overview: "Visão Geral",
-  expenses: "Minhas Despesas",
-  incomes:  "Entradas / Receitas",
-  notes:    "Bloco de Notas",
-  settings: "Configurações",
+const ICONE_TELA: Record<TelaId, { icone: React.ElementType; cor: string }> = {
+  overview: { icone: BarChart3,    cor: "bg-blue-500" },
+  expenses: { icone: ListOrdered,  cor: "bg-emerald-500" },
+  incomes:  { icone: TrendingUp,   cor: "bg-teal-500" },
+  notes:    { icone: NotebookPen,  cor: "bg-amber-500" },
+  settings: { icone: SettingsIcon, cor: "bg-slate-700" },
 };
 
 const saudacaoDoDia = (h: number) =>
@@ -49,13 +46,101 @@ interface NavState {
   noteEditor?: boolean; // entry owned by the Notes full-screen editor
 }
 
+const temDadosNaTela = (e: EstadoDados) => e === "pronto" || e === "salvos";
+
+// Fora do Shell de propósito: declarados lá dentro, viravam outro componente a
+// cada atualização e fechavam sozinhos a explicação aberta.
+
+const MenuButton = ({
+  icon: Icon, title, subtitle, onClick, colorClass, badge, badgeUrgent, badgeTexto,
+}: {
+  icon: React.ElementType; title: string; subtitle: string;
+  onClick: () => void; colorClass: string;
+  badge?: number; badgeUrgent?: boolean; badgeTexto?: string;
+}) => (
+  <button
+    onClick={onClick}
+    className="w-full h-full bg-white p-3.5 min-[360px]:p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-sm hover:shadow-md transition-all flex items-center gap-4 text-left group active:scale-[0.98]"
+  >
+    <div className={cn("w-14 h-14 min-[360px]:w-16 min-[360px]:h-16 shrink-0 rounded-2xl text-white shadow-md flex items-center justify-center transition-transform group-hover:scale-105 relative", colorClass)}>
+      <Icon size={30} />
+      {/* Numeric badge — amber when urgent, red otherwise */}
+      {badge !== undefined && badge > 0 && (
+        <span aria-hidden className={cn(
+          "absolute -top-2 -right-2 min-w-6 h-6 px-1.5 text-white text-[11px] font-black rounded-full flex items-center justify-center ring-2 ring-white",
+          badgeUrgent ? "bg-amber-500" : "bg-red-500",
+        )}>
+          {badge > 9 ? "9+" : badge}
+        </span>
+      )}
+    </div>
+    <div className="flex-1 min-w-0">
+      <h3 className="text-base min-[360px]:text-lg font-black tracking-tight uppercase leading-tight">{title}</h3>
+      <p className="text-[13px] font-semibold text-slate-400 leading-tight mt-0.5">{subtitle}</p>
+      {/* O selo sozinho não dizia o que contava. */}
+      {!!badge && badgeTexto && (
+        <p className={cn("text-xs font-bold mt-1", badgeUrgent ? "text-amber-700" : "text-slate-600")}>{badgeTexto}</p>
+      )}
+    </div>
+    <ChevronRight size={22} className="text-slate-300 group-hover:text-slate-600 transition-colors shrink-0" />
+  </button>
+);
+
+/**
+ * Um dos quatro indicadores do cartão "Resumo Financeiro".
+ *
+ * No celular o ícone fica ACIMA do texto: lado a lado, numa célula de ~150 px,
+ * sobrava tão pouca largura que todo valor era cortado ("R$ 36…"). Empilhado,
+ * o número usa a célula inteira e coube em corpo maior. A partir de `sm` volta
+ * a ficar ao lado do texto, como no modelo de referência.
+ */
+const ResumoTile = ({
+  icon: Icon, iconClass, label, valor, valorClass, legenda, legendaClass, onClick, className, explicacao,
+}: {
+  icon: React.ElementType; iconClass: string; label: string;
+  valor: string; valorClass?: string; legenda: string; legendaClass?: string;
+  onClick: () => void; className?: string; explicacao: Explicacao;
+}) => (
+  <div className={cn("relative", className)}>
+  <button
+    onClick={onClick}
+    className={cn(
+      "w-full h-full flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 p-2.5 sm:p-3.5 text-left hover:bg-slate-50 active:bg-slate-100 transition-colors",
+    )}
+  >
+    <span className={cn(
+      "w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-full flex items-center justify-center text-white shadow-md",
+      iconClass,
+    )}>
+      <Icon size={21} />
+    </span>
+    <span className="min-w-0">
+      <span className="block text-[10px] sm:text-[11px] font-black uppercase tracking-wide text-slate-500 leading-tight">
+        {label}
+      </span>
+      <span className={cn(
+        "block text-lg min-[400px]:text-xl font-black tracking-tight leading-tight mt-0.5 truncate",
+        valorClass ?? "text-slate-800",
+      )}>
+        {valor}
+      </span>
+      <span className={cn("block text-[10px] font-semibold leading-tight mt-0.5", legendaClass ?? "text-slate-400")}>
+        {legenda}
+      </span>
+    </span>
+  </button>
+  {/* Ao lado do ícone, fora do botão do cartão: cada toque faz uma coisa só. */}
+  <BotaoExplicar explica={explicacao} valor={valor} className="absolute top-1.5 right-1" />
+  </div>
+);
+
 // ─── Inner shell (has access to DataContext) ──────────────────────────────────
 
 function Shell() {
   const {
     profile, isOnline, isConnected, realtime, serverReachable, needsAuth, pendingCount, forceSync,
-    expenses, recurring, recurringSkips, incomes,
-    valoresOcultos, alternarValores, moeda,
+    expenses, recurring, recurringSkips, incomes, recurringIncomes,
+    valoresOcultos, alternarValores, reais, estadoDados, atualizadoEm,
   } = useData();
   const [activeTab, setActiveTab] = useState<Tab>("menu");
   // Drives the "Minhas Despesas" sub-tab (full list vs. próximos vencimentos).
@@ -64,52 +149,25 @@ function Shell() {
   const [expensesNonce,  setExpensesNonce]  = useState(0);
 
   const isMenu = activeTab === "menu";
-  // Faixa de aviso (offline / modo local) entre o cabeçalho e o conteúdo.
-  const temBanner = !isOnline || !serverReachable;
+  // Faixa de aviso entre o cabeçalho e o conteúdo (mesma regra de FaixaDados).
+  const temBanner = temDadosNaTela(estadoDados) && (!isOnline || !serverReachable || estadoDados === "salvos");
 
-  /** Valor em reais do resumo, respeitando o "ocultar valores". */
-  const dinheiro = (valor: number, comSinal = false) =>
-    `${!valoresOcultos && comSinal && valor >= 0 ? "+" : ""}R$ ${moeda(valor)}`;
   /** Contagem do resumo, respeitando o "ocultar valores". */
-  const contagem = (valor: number | string) => valoresOcultos ? "•••" : String(valor);
-
-  const now = new Date();
-  const mm  = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-
-  const totalMonth = expenses
-    .filter(e => e.due_date?.startsWith(mm))
-    .reduce((s, e) => s + e.value, 0);
+  const contagem = (valor: number) => valoresOcultos ? "•••" : String(valor);
 
   // Local (não UTC): em UTC-3 o dia "virava" às 21h.
-  const today   = format(now, "yyyy-MM-dd");
-  const in7days = somarDias(today, 7);
-  const fimMes  = format(new Date(now.getFullYear(), now.getMonth() + 1, 0), "yyyy-MM-dd");
-  const fimProx = format(new Date(now.getFullYear(), now.getMonth() + 2, 0), "yyyy-MM-dd");
-
-  // Mesma regra da tela Vencimentos e das notificações (lib/vencimentos.ts).
-  const abertas = useMemo(
-    () => contasEmAberto(expenses, recurring, buildSkipSet(recurringSkips), today, fimProx),
-    [expenses, recurring, recurringSkips, today, fimProx],
+  const now   = new Date();
+  const today = format(now, "yyyy-MM-dd");
+  // Todas as contas do resumo saem de lib/indicadores.ts, com teste.
+  const r = useMemo(
+    () => resumoInicio({ expenses, recurring, recurringSkips, incomes, recurringIncomes }, today),
+    [expenses, recurring, recurringSkips, incomes, recurringIncomes, today],
   );
-  const vencidas          = abertas.filter(e => e.due_date < today);
-  const totalVencidas     = vencidas.reduce((s, e) => s + e.value, 0);
-  // Pendente = em aberto até o fim do mês, inclusive o que venceu antes dele.
-  const pendingMonth      = abertas.filter(e => e.due_date <= fimMes).reduce((s, e) => s + e.value, 0);
-  // Inclui as que vencem HOJE, que antes não contavam nem aqui nem em vencidas.
-  const futureCount       = abertas.length - vencidas.length;
-  const urgentFutureCount = abertas.filter(e => e.due_date >= today && e.due_date <= in7days).length;
-
-  // Semanal e anual convertidas para o peso mensal (somar o valor cheio fazia o
-  // IPVA anual contar como se fosse pago todo mês).
-  const recurringTotal = recurring.filter(r => r.active).reduce((s, r) => s + valorMensal(r), 0);
-  const recurringCount = recurring.filter(r => r.active).length;
-
-  // Saldo é dinheiro que existe: recebido até hoje menos o que já foi pago. O
-  // que tem data futura (salário do dia 15) entra só na previsão do mês.
-  const { recebido, aReceber } = resumoEntradas(incomes.filter(i => i.date?.startsWith(mm)), today);
-  const pagoMes      = expenses.filter(e => e.paid && e.due_date?.startsWith(mm)).reduce((s, e) => s + e.value, 0);
-  const balanceMonth = recebido - pagoMes;
-  const previstoMes  = recebido + aReceber - totalMonth;
+  const explica    = (id: Parameters<typeof explicarInicio>[0]) => explicarInicio(id, today);
+  const diaMes     = (iso: string) => `${iso.slice(8)}/${iso.slice(5, 7)}`;
+  // Zero só é mostrado quando os números realmente chegaram.
+  const temDados   = temDadosNaTela(estadoDados);
+  const semNada    = temDados && !expenses.length && !incomes.length && !recurring.length && !recurringIncomes.length;
 
   // Apply a navigation state to the UI (used by both in-app navigation and the
   // browser/system back button via popstate).
@@ -141,14 +199,13 @@ function Shell() {
     try { return !localStorage.getItem("device_user_asked") && !localStorage.getItem("device_user"); }
     catch { return false; }
   });
-  const TABS_ATALHO: Tab[] = ["overview", "expenses", "incomes", "notes", "settings"];
 
   useEffect(() => {
     let atalho: Tab | null = null;
     try {
       const params = new URLSearchParams(location.search);
-      const tela   = params.get("tela") as Tab | null;
-      if (tela && TABS_ATALHO.includes(tela)) {
+      const tela   = params.get("tela");
+      if (ehTela(tela)) {
         atalho = tela;
         setAbrirNovaDespesa(params.get("novo") === "1");
         const st: NavState = { despTab: tela, view: params.get("ver") === "vencimentos" ? "futures" : undefined };
@@ -194,9 +251,9 @@ function Shell() {
     const onAviso = (ev: MessageEvent) => {
       if (ev.data?.tipo !== "abrir") return;
       const q = new URL(ev.data.url, location.origin).searchParams;
-      const tela = q.get("tela") as Tab | null;
+      const tela = q.get("tela");
       ev.ports[0]?.postMessage("ok");
-      if (aberto.current || !tela || !TABS_ATALHO.includes(tela)) return;
+      if (aberto.current || !ehTela(tela)) return;
       navigate({ despTab: tela, view: q.get("ver") === "vencimentos" ? "futures" : undefined });
     };
     navigator.serviceWorker?.addEventListener("message", onAviso);
@@ -235,87 +292,6 @@ function Shell() {
   const goToMonthExpenses = () => {
     navigate({ despTab: "expenses", view: "list" });
   };
-
-  const MenuButton = ({
-    icon: Icon, title, subtitle, onClick, colorClass, badge, badgeUrgent, urgentCount,
-  }: {
-    icon: React.ElementType; title: string; subtitle: string;
-    onClick: () => void; colorClass: string;
-    badge?: number; badgeUrgent?: boolean; urgentCount?: number;
-  }) => (
-    <button
-      onClick={onClick}
-      className="w-full h-full bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-sm hover:shadow-md transition-all flex items-center gap-4 text-left group active:scale-[0.98]"
-    >
-      <div className={cn("w-16 h-16 shrink-0 rounded-2xl text-white shadow-md flex items-center justify-center transition-transform group-hover:scale-105 relative", colorClass)}>
-        <Icon size={30} />
-        {/* Numeric badge — amber when urgent, red otherwise */}
-        {badge !== undefined && badge > 0 && (
-          <span className={cn(
-            "absolute -top-2 -right-2 min-w-6 h-6 px-1.5 text-white text-[11px] font-black rounded-full flex items-center justify-center ring-2 ring-white",
-            badgeUrgent ? "bg-amber-500" : "bg-red-500",
-          )}>
-            {badge > 9 ? "9+" : badge}
-          </span>
-        )}
-      </div>
-      <div className="flex-1 min-w-0">
-        <h3 className="text-lg font-black tracking-tight uppercase leading-tight">{title}</h3>
-        <p className="text-[13px] font-semibold text-slate-400 leading-tight mt-0.5">{subtitle}</p>
-        {badgeUrgent && urgentCount !== undefined && urgentCount > 0 && (
-          <p className="text-xs font-bold text-amber-600 mt-1">
-            ⚠ {urgentCount} vence{urgentCount > 1 ? "m" : ""} em até 7 dias
-          </p>
-        )}
-      </div>
-      <ChevronRight size={22} className="text-slate-300 group-hover:text-slate-600 transition-colors shrink-0" />
-    </button>
-  );
-
-  /**
-   * Um dos quatro indicadores do cartão "Resumo Financeiro".
-   *
-   * No celular o ícone fica ACIMA do texto: lado a lado, numa célula de ~150 px,
-   * sobrava tão pouca largura que todo valor era cortado ("R$ 36…"). Empilhado,
-   * o número usa a célula inteira e coube em corpo maior. A partir de `sm` volta
-   * a ficar ao lado do texto, como no modelo de referência.
-   */
-  const ResumoTile = ({
-    icon: Icon, iconClass, label, valor, valorClass, legenda, legendaClass, onClick, className,
-  }: {
-    icon: React.ElementType; iconClass: string; label: string;
-    valor: string; valorClass?: string; legenda: string; legendaClass?: string;
-    onClick: () => void; className?: string;
-  }) => (
-    <button
-      onClick={onClick}
-      className={cn(
-        "flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 p-2.5 sm:p-3.5 text-left hover:bg-slate-50 active:bg-slate-100 transition-colors",
-        className,
-      )}
-    >
-      <span className={cn(
-        "w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-full flex items-center justify-center text-white shadow-md",
-        iconClass,
-      )}>
-        <Icon size={21} />
-      </span>
-      <span className="min-w-0">
-        <span className="block text-[10px] sm:text-[11px] font-black uppercase tracking-wide text-slate-500 leading-tight">
-          {label}
-        </span>
-        <span className={cn(
-          "block text-lg min-[400px]:text-xl font-black tracking-tight leading-tight mt-0.5 truncate",
-          valorClass ?? "text-slate-800",
-        )}>
-          {valor}
-        </span>
-        <span className={cn("block text-[10px] font-semibold leading-tight mt-0.5", legendaClass ?? "text-slate-400")}>
-          {legenda}
-        </span>
-      </span>
-    </button>
-  );
 
   // Servidor exige senha e este aparelho ainda não entrou: nada do app é
   // montado até a senha ser aceita.
@@ -366,7 +342,7 @@ function Shell() {
                   <ChevronLeft size={24} />
                 </button>
                 <h1 className="text-lg font-black tracking-tight truncate">
-                  {TITULO_TELA[activeTab]}
+                  {tituloTela(activeTab)}
                 </h1>
               </div>
             )}
@@ -378,26 +354,27 @@ function Shell() {
                 <button
                   onClick={forceSync}
                   className="flex items-center gap-1 bg-white/20 border border-white/25 rounded-full px-2 py-1 hover:bg-white/30 active:scale-95 transition-all"
-                  title={`${pendingCount} alteraç${pendingCount > 1 ? "ões" : "ão"} aguardando envio — toque para sincronizar agora`}
+                  aria-label={`${pendingCount} ${pendingCount > 1 ? "alterações" : "alteração"} deste aparelho aguardando envio. Toque para enviar agora.`}
+                  title={`${pendingCount} ${pendingCount > 1 ? "alterações" : "alteração"} aguardando envio. Toque para enviar agora.`}
                 >
                   <UploadCloud size={12} className="text-amber-200" />
-                  <span className="text-[10px] font-black text-amber-100">{pendingCount}</span>
+                  <span className="text-[10px] font-black text-amber-100">{pendingCount} a enviar</span>
                 </button>
               )}
               {!isOnline ? (
-                <div className="flex items-center gap-1.5 bg-white/15 rounded-full px-2 py-1.5" title="Offline">
+                <div className="flex items-center gap-1.5 bg-white/15 rounded-full px-2 py-1.5" role="img" aria-label="Sem internet" title="Sem internet">
                   <WifiOff size={14} className="text-red-200" />
                   <div className="w-2 h-2 rounded-full bg-red-300" />
                 </div>
               ) : !serverReachable ? (
-                <div className="flex items-center gap-1.5 bg-white/15 rounded-full px-2 py-1.5" title="Modo local — sem servidor">
+                <div className="flex items-center gap-1.5 bg-white/15 rounded-full px-2 py-1.5" role="img" aria-label="Servidor sem resposta" title="Servidor sem resposta">
                   <HardDrive size={14} className="text-white/70" />
                   <div className="w-2 h-2 rounded-full bg-white/50" />
                 </div>
               ) : (
                 // Sem Socket.IO (backend serverless) "conectado" é o estado normal:
                 // os dados vão para o banco do mesmo jeito, só sem push em tempo real.
-                <div className="flex items-center gap-1.5 bg-white/15 rounded-full px-2 py-1.5" title={isConnected || !realtime ? "Conectado ao servidor" : "Reconectando…"}>
+                <div className="flex items-center gap-1.5 bg-white/15 rounded-full px-2 py-1.5" role="img" aria-label={estadoDados === "carregando" ? "Conectando" : isConnected || !realtime ? "Conectado ao servidor" : "Reconectando"}>
                   <Wifi size={14} className={cn(isConnected || !realtime ? "text-white" : "text-amber-200")} />
                   <div className={cn(
                     "w-2 h-2 rounded-full animate-pulse",
@@ -426,33 +403,19 @@ function Shell() {
               {/* text-2xl no celular: em 3xl um nome longo empurrava o 👋
                   sozinho para a linha de baixo. */}
               <h2 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight mt-0.5">
-                {profile.name} <span className="align-middle">👋</span>
+                {estadoDados === "carregando" && !atualizadoEm
+                  ? <span aria-hidden className="inline-block w-40 h-7 rounded-lg bg-white/25 animate-pulse align-middle" />
+                  : <>{profile.name} <span className="align-middle">👋</span></>}
               </h2>
               <p className="text-sm font-medium text-white/75 mt-2">
-                Aqui está o resumo das suas finanças.
+                {temDados ? "Aqui está o resumo das suas finanças." : "Seu resumo aparece aqui em instantes."}
               </p>
             </div>
           )}
         </div>
       </header>
 
-      {/* Offline banner */}
-      {!isOnline && (
-        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-center relative z-10">
-          <p className="text-xs font-bold text-amber-700 uppercase tracking-widest">
-            Modo offline — alterações serão sincronizadas ao reconectar
-          </p>
-        </div>
-      )}
-
-      {/* Local-only banner — online but no backend reachable (e.g. static host) */}
-      {isOnline && !serverReachable && (
-        <div className="bg-slate-100 border-b border-slate-200 px-4 py-2 text-center relative z-10">
-          <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">
-            Modo local — sem servidor; os dados ficam apenas neste dispositivo
-          </p>
-        </div>
-      )}
+      <FaixaDados />
 
       {/* Content */}
       <main className={cn("mx-auto p-4", isMenu ? "max-w-6xl" : "max-w-4xl")}>
@@ -476,44 +439,58 @@ function Shell() {
                   </h3>
                 </div>
 
+                {estadoDados === "carregando" && <EsqueletoResumo />}
+                {estadoDados === "erro" && <FalhaAoCarregar />}
+                {semNada && (
+                  <div className="bg-white rounded-2xl p-6 text-center">
+                    <p className="text-base font-black text-slate-800">Ainda não há lançamentos</p>
+                    <p className="text-sm text-slate-600 mt-1">Use Falar, Foto ou Digitar, logo abaixo, para lançar a primeira despesa. Os totais aparecem aqui.</p>
+                  </div>
+                )}
+                {temDados && !semNada && <>
+
                 {/* Uma coluna no celular, duas a partir de sm. Lado a lado num
                     aparelho estreito, cada metade fica com ~130 px — e o valor
                     em corpo `text-xl` (o mesmo da Visão Geral) não cabe sem
                     cortar. Empilhados, cada um usa a largura inteira do cartão. */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 items-stretch gap-2 sm:gap-2.5 px-1 sm:px-1.5 pb-3.5">
                   {/* Total Geral → lista de despesas do mês */}
-                  <button
-                    onClick={goToMonthExpenses}
-                    className="flex items-center gap-3 min-w-0 text-left px-1 sm:px-0 active:opacity-80 transition-opacity"
-                  >
-                    <span className="w-12 h-12 rounded-2xl bg-white/15 hidden sm:flex items-center justify-center text-white shrink-0">
-                      <Coins size={22} />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-[10px] font-black uppercase tracking-widest text-white/80">Total Geral</span>
-                      <span className="block text-xl font-black tracking-tight text-white truncate">
-                        {dinheiro(totalMonth)}
+                  <div className="flex items-center min-w-0">
+                    <button
+                      onClick={goToMonthExpenses}
+                      className="flex-1 flex items-center gap-3 min-w-0 text-left px-1 sm:px-0 active:opacity-80 transition-opacity"
+                    >
+                      <span className="w-12 h-12 rounded-2xl bg-white/15 hidden sm:flex items-center justify-center text-white shrink-0">
+                        <Coins size={22} />
                       </span>
-                    </span>
-                  </button>
+                      <span className="min-w-0">
+                        <span className="block text-[10px] font-black uppercase tracking-widest text-white/80">Total Geral</span>
+                        <span className="block text-xl font-black tracking-tight text-white truncate">{reais(r.total)}</span>
+                        <span className="block text-[11px] font-medium text-white/85">Despesas de {rotuloMes(r.mes)}, pagas ou não</span>
+                      </span>
+                    </button>
+                    <BotaoExplicar explica={explica("total")} valor={reais(r.total)} className="text-white" />
+                  </div>
                   {/* Pendente → vencimentos em aberto */}
-                  <button
-                    onClick={() => goToFutures("pending")}
-                    className={cn(
-                      "flex items-center gap-2.5 min-w-0 rounded-2xl border px-3 py-2.5 active:opacity-80 transition-opacity",
-                      pendingMonth > 0 ? "bg-red-500/30 border-red-300/50" : "bg-white/15 border-white/35",
-                    )}
-                  >
-                    <span className="w-9 h-9 rounded-full border-2 border-white/40 hidden sm:flex items-center justify-center text-white shrink-0">
-                      <Clock size={17} />
-                    </span>
-                    <span className="text-left min-w-0">
-                      <span className="block text-[9px] font-black uppercase tracking-widest text-white/85">Pendente</span>
-                      <span className="block text-xl font-black tracking-tight text-white truncate">
-                        {dinheiro(pendingMonth)}
+                  <div className={cn(
+                    "flex items-center min-w-0 rounded-2xl border",
+                    r.pendente > 0 ? "bg-red-500/30 border-red-300/50" : "bg-white/15 border-white/35",
+                  )}>
+                    <button
+                      onClick={() => goToFutures("pending")}
+                      className="flex-1 flex items-center gap-2.5 min-w-0 pl-3 py-2.5 active:opacity-80 transition-opacity"
+                    >
+                      <span className="w-9 h-9 rounded-full border-2 border-white/40 hidden sm:flex items-center justify-center text-white shrink-0">
+                        <Clock size={17} />
                       </span>
-                    </span>
-                  </button>
+                      <span className="text-left min-w-0">
+                        <span className="block text-[9px] font-black uppercase tracking-widest text-white/85">Pendente</span>
+                        <span className="block text-xl font-black tracking-tight text-white truncate">{reais(r.pendente)}</span>
+                        <span className="block text-[11px] font-medium text-white/85">Falta pagar até {diaMes(r.fimMes)}, com atrasadas</span>
+                      </span>
+                    </button>
+                    <BotaoExplicar explica={explica("pendente")} valor={reais(r.pendente)} className="text-white" />
+                  </div>
                 </div>
 
                 {/* Painel branco: 2×2 no celular, 4 colunas no desktop. As bordas
@@ -522,55 +499,60 @@ function Shell() {
                   <ResumoTile
                     className="border-b border-r border-slate-100 lg:border-b-0"
                     icon={ArrowDown} iconClass="bg-emerald-600"
-                    label="Entradas" valor={dinheiro(recebido)} valorClass="text-emerald-600"
-                    legenda={aReceber > 0 ? `+ ${dinheiro(aReceber)} a receber` : "Recebido no mês"} onClick={goToIncomes}
+                    label="Entradas" valor={reais(r.recebido)} valorClass="text-emerald-600"
+                    legenda={r.aReceber > 0 ? `Já recebido. Mais ${reais(r.aReceber)} a receber` : `Recebido em ${rotuloMes(r.mes)}`}
+                    explicacao={explica("entradas")} onClick={goToIncomes}
                   />
                   {/* Seta de tendência (não a seta reta de "Entradas") e virada
                       conforme o sinal: uma seta para cima sobre um saldo negativo
                       lia exatamente ao contrário do que o número diz. */}
                   <ResumoTile
                     className="border-b border-slate-100 lg:border-b-0 lg:border-r"
-                    icon={balanceMonth >= 0 ? TrendingUp : TrendingDown}
-                    iconClass={balanceMonth >= 0 ? "bg-lime-500" : "bg-red-500"}
-                    label="Saldo atual" valor={dinheiro(balanceMonth, true)}
-                    valorClass={balanceMonth >= 0 ? "text-emerald-600" : "text-red-600"}
-                    legenda={`Previsto no mês: ${dinheiro(previstoMes)}`}
-                    onClick={() => handleTabChange("overview")}
+                    icon={r.saldoAtual >= 0 ? TrendingUp : TrendingDown}
+                    iconClass={r.saldoAtual >= 0 ? "bg-lime-500" : "bg-red-500"}
+                    label="Saldo atual" valor={reais(r.saldoAtual, true)}
+                    valorClass={r.saldoAtual >= 0 ? "text-emerald-600" : "text-red-600"}
+                    legenda={`Recebido menos pago. Previsto no mês: ${reais(r.previsto)}`}
+                    explicacao={explica("saldo")} onClick={() => handleTabChange("overview")}
                   />
                   <ResumoTile
                     className="border-r border-slate-100"
-                    icon={CalendarClock} iconClass={urgentFutureCount > 0 ? "bg-amber-500" : "bg-emerald-600"}
+                    icon={CalendarClock} iconClass={r.em7dias > 0 ? "bg-amber-500" : "bg-emerald-600"}
                     label="Vence em breve"
-                    valor={contagem(urgentFutureCount > 0 ? urgentFutureCount : (futureCount > 0 ? futureCount : "—"))}
+                    valor={r.em7dias || r.aVencer ? `${contagem(r.em7dias || r.aVencer)} ${(r.em7dias || r.aVencer) === 1 ? "conta" : "contas"}` : "Nenhuma"}
                     valorClass="text-slate-900"
-                    legenda={urgentFutureCount > 0 ? "Próximos 7 dias" : "despesas a vencer"}
-                    legendaClass={urgentFutureCount > 0 ? "text-amber-600" : undefined}
-                    onClick={() => goToFutures("upcoming")}
+                    legenda={r.em7dias > 0 ? "Hoje e próximos 7 dias" : `Até ${diaMes(r.fimProx)}`}
+                    legendaClass={r.em7dias > 0 ? "text-amber-700" : undefined}
+                    explicacao={explica("breve")} onClick={() => goToFutures("upcoming")}
                   />
                   <ResumoTile
                     icon={CalendarSync} iconClass="bg-emerald-500"
-                    label="Recorrente/mês" valor={dinheiro(recurringTotal)} valorClass="text-emerald-600"
-                    legenda={`${recurringCount} ativa${recurringCount === 1 ? "" : "s"} por mês`}
-                    onClick={() => goToFutures("recurring")}
+                    label="Recorrente/mês" valor={reais(r.recorrenteMes)} valorClass="text-emerald-600"
+                    legenda={`${r.recorrentes} ${r.recorrentes === 1 ? "despesa que se repete" : "despesas que se repetem"}`}
+                    explicacao={explica("recorrente")} onClick={() => goToFutures("recurring")}
                   />
                 </div>
+                </>}
               </div>
 
               {/* Conta vencida nunca pode passar despercebida */}
-              {vencidas.length > 0 && (
-                <button onClick={() => goToFutures("overdue")}
-                  className="w-full flex items-center gap-3 rounded-2xl bg-red-600 text-white px-4 py-3.5 text-left shadow-md active:scale-[0.99] transition-transform">
-                  <AlertTriangle size={22} className="shrink-0" />
-                  <span className="flex-1 min-w-0">
-                    <span className="block text-sm font-black">
-                      {contagem(vencidas.length)} conta{vencidas.length > 1 ? "s" : ""} vencida{vencidas.length > 1 ? "s" : ""} · {dinheiro(totalVencidas)}
+              {temDados && r.vencidas.length > 0 && (
+                <div className="flex items-center rounded-2xl bg-red-600 text-white shadow-md pr-1">
+                  <button onClick={() => goToFutures("overdue")}
+                    className="flex-1 min-w-0 flex items-center gap-3 pl-4 py-3.5 text-left active:opacity-80 transition-opacity">
+                    <AlertTriangle size={22} className="shrink-0" />
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-sm font-black">
+                        {contagem(r.vencidas.length)} conta{r.vencidas.length > 1 ? "s" : ""} vencida{r.vencidas.length > 1 ? "s" : ""} · {reais(r.totalVencidas)}
+                      </span>
+                      <span className="block text-xs font-medium text-white/90">
+                        {r.vencidas.slice(0, 3).map(e => e.description).join(", ")}{r.vencidas.length > 3 ? ` e mais ${r.vencidas.length - 3}` : ""}
+                      </span>
                     </span>
-                    <span className="block text-xs font-medium text-white/85 truncate">
-                      {vencidas.slice(0, 3).map(e => e.description).join(", ")}{vencidas.length > 3 ? "…" : ""}
-                    </span>
-                  </span>
-                  <ChevronRight size={20} className="shrink-0" />
-                </button>
+                    <ChevronRight size={20} className="shrink-0" />
+                  </button>
+                  <BotaoExplicar explica={explica("vencidas")} valor={reais(r.totalVencidas)} className="text-white" />
+                </div>
               )}
 
               <h3 className="text-xs font-black uppercase tracking-[0.15em] text-slate-500 pt-3">Lançar despesa</h3>
@@ -585,26 +567,28 @@ function Shell() {
               {/* Em telas largas os cartões se distribuem em colunas — empilhados
                   eles deixavam metade do monitor vazia e jogavam Configurações
                   para fora da primeira dobra. */}
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                <MenuButton icon={BarChart3}     title="Visão Geral"       subtitle="Seus indicadores, no período que quiser"
-                  onClick={() => handleTabChange("overview")}  colorClass="bg-blue-500" />
-                <MenuButton icon={ListOrdered}   title="Minhas Despesas"   subtitle="Lançamentos e vencimentos"
-                  onClick={() => handleTabChange("expenses")}  colorClass="bg-emerald-500"
-                  badge={urgentFutureCount > 0 ? urgentFutureCount : futureCount}
-                  badgeUrgent={urgentFutureCount > 0}
-                  urgentCount={urgentFutureCount}
-                />
-                <MenuButton icon={TrendingUp}    title="Entradas / Receitas" subtitle="Salário e rendas"
-                  onClick={() => handleTabChange("incomes")}   colorClass="bg-teal-500" />
-                <MenuButton icon={NotebookPen}   title="Bloco de Notas"    subtitle="Anotações e lembretes"
-                  onClick={() => handleTabChange("notes")}     colorClass="bg-amber-500" />
-                <MenuButton icon={SettingsIcon}  title="Configurações"     subtitle="Ajustes e perfil"
-                  onClick={() => handleTabChange("settings")}  colorClass="bg-slate-700" />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {/* Sempre os mesmos itens, na mesma ordem (lib/menu.ts). */}
+                {TELAS.map(t => (
+                  <MenuButton key={t.id} icon={ICONE_TELA[t.id].icone} colorClass={ICONE_TELA[t.id].cor}
+                    title={t.titulo} subtitle={t.resumo} onClick={() => handleTabChange(t.id)}
+                    {...(t.id === "expenses" && temDados ? {
+                      badge: r.em7dias || r.aVencer, badgeUrgent: r.em7dias > 0,
+                      badgeTexto: r.em7dias > 0
+                        ? `${r.em7dias} ${r.em7dias > 1 ? "contas vencem" : "conta vence"} em até 7 dias`
+                        : `${r.aVencer} ${r.aVencer > 1 ? "contas a vencer" : "conta a vencer"} até ${diaMes(r.fimProx)}`,
+                    } : {})} />
+                ))}
               </div>
             </div>
           )}
 
-          <Suspense fallback={
+          {/* Telas com números esperam os dados: vazio e "ainda carregando" não
+              podem parecer a mesma coisa. Configurações não depende deles. */}
+          {!isMenu && activeTab !== "settings" && estadoDados === "carregando" && <EsqueletoTela />}
+          {!isMenu && activeTab !== "settings" && estadoDados === "erro" && <FalhaAoCarregar />}
+
+          {(temDados || activeTab === "settings") && <Suspense fallback={
             <div className="flex items-center justify-center py-24">
               <Loader2 className="animate-spin text-emerald-500" size={32} />
             </div>
@@ -622,7 +606,7 @@ function Shell() {
             {activeTab === "incomes"   && <Incomes />}
             {activeTab === "notes"     && <Notes />}
             {activeTab === "settings"  && <Settings />}
-          </Suspense>
+          </Suspense>}
         </>
       </main>
 
